@@ -893,8 +893,8 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
         }
         let _ = ctx.evt_tx.send_blocking(ScanEvent::PassStarted { index, total, exposure });
         let fraction = move |f: f32| (index as f32 + f) / total as f32 * 0.95;
-        // The infrared of a long exposure would not be used.
-        let pass = match collect_pass(handle, ctx, !is_long, &fraction) {
+        // A second image is a full scan of its own, and one infrared is enough to find the dust.
+        let pass = match collect_pass(handle, ctx, index == 0, &fraction) {
             Ok(p) => p,
             Err(was_cancelled) => {
                 if was_cancelled {
@@ -1445,10 +1445,10 @@ mod second_image_tests {
     }
 
     #[test]
-    fn several_passes_fetch_the_infrared_only_at_the_normal_exposure() {
+    fn several_passes_fetch_the_infrared_only_once() {
         let scanner = Flatbed::default();
         let events = scan(&scanner, true, PassPlan { samples: 2, long_exposure: Some(3.0), ..PassPlan::SINGLE });
-        assert_eq!(*scanner.log.borrow(), ["colour", "infrared", "cancel", "colour", "infrared", "cancel", "colour", "cancel", "colour", "cancel"]);
+        assert_eq!(*scanner.log.borrow(), ["colour", "infrared", "cancel", "colour", "cancel", "colour", "cancel", "colour", "cancel"]);
         let (colour, ir) = planes(&events);
         assert_eq!((colour.len(), ir), (W * H * 6, vec![1; W * H * 2]));
         assert!(matches!(events.last(), Some(ScanEvent::ScanDone)));
