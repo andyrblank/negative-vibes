@@ -316,6 +316,17 @@ fn check_infrared_guard(win: &Window) {
     assert!(!win.scan_with_ir() && !ir.is_sensitive());
     win.handle_scan_event(ScanEvent::Cancelled);
 
+    // Several passes: the label tells which scan is running, the infrared too.
+    win.start_final_scan_of(1, None);
+    let label = || imp.progress_label.borrow().as_ref().unwrap().text();
+    win.handle_scan_event(ScanEvent::PassStarted { index: 0, total: 2, exposure: 1.0 });
+    let first = label();
+    win.handle_scan_event(ScanEvent::InfraredPassStarted);
+    assert!(label().contains(tr("IR scan running")) && !first.contains(tr("IR scan running")));
+    win.handle_scan_event(ScanEvent::PassStarted { index: 1, total: 2, exposure: 1.0 });
+    assert!(!label().contains(tr("IR scan running")));
+    win.handle_scan_event(ScanEvent::Cancelled);
+
     // A frame without its final scan does not look as if infrared were missing.
     film.set_selected(0);
     let software = note.activatable_widget().unwrap();

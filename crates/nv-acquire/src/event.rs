@@ -98,6 +98,9 @@ pub enum ScanEvent {
         exposure: f32,
     },
 
+    /// The infrared of a multi-pass acquisition is being scanned, as an image of its own.
+    InfraredPassStarted,
+
     /// The passes are being lined up and merged.
     Merging,
 

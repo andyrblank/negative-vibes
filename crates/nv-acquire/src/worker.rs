@@ -837,7 +837,9 @@ fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, want_ir: bool, fract
             }
         };
         let mut progress = |f: f32| {
-            let _ = ctx.evt_tx.send_blocking(ScanEvent::Progress(fraction(f)));
+            // A second image goes on where the first ended.
+            let done = if ctx.second_image { frame_index as f32 } else { 0.0 };
+            let _ = ctx.evt_tx.send_blocking(ScanEvent::Progress(fraction(done + f)));
         };
         if let Err(error) = read_frame(handle, &meta, ctx.commands, &mut sink, &mut progress) {
             let _ = ctx.evt_tx.send_blocking(error.event());
@@ -853,6 +855,9 @@ fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, want_ir: bool, fract
             // The scan is over: options can only be changed once the handle is idle again.
             handle.cancel();
             break;
+        }
+        if ir_next {
+            let _ = ctx.evt_tx.send_blocking(ScanEvent::InfraredPassStarted);
         }
         frame_index += 1;
     }
@@ -892,7 +897,10 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
             return false;
         }
         let _ = ctx.evt_tx.send_blocking(ScanEvent::PassStarted { index, total, exposure });
-        let fraction = move |f: f32| (index as f32 + f) / total as f32 * 0.95;
+        // The infrared as a second image is one more scan, after the first pass.
+        let extra = u32::from(ctx.second_image);
+        let before = if index == 0 { 0 } else { index + extra };
+        let fraction = move |f: f32| (before as f32 + f) / (total + extra) as f32 * 0.95;
         // A second image is a full scan of its own, and one infrared is enough to find the dust.
         let pass = match collect_pass(handle, ctx, index == 0, &fraction) {
             Ok(p) => p,
@@ -1451,6 +1459,11 @@ mod second_image_tests {
         assert_eq!(*scanner.log.borrow(), ["colour", "infrared", "cancel", "colour", "cancel", "colour", "cancel", "colour", "cancel"]);
         let (colour, ir) = planes(&events);
         assert_eq!((colour.len(), ir), (W * H * 6, vec![1; W * H * 2]));
+        let at = |wanted: fn(&ScanEvent) -> bool| events.iter().enumerate().filter(|(_, e)| wanted(e)).map(|(i, _)| i).collect::<Vec<_>>();
+        let (passes, infrared) = (at(|e| matches!(e, ScanEvent::PassStarted { .. })), at(|e| matches!(e, ScanEvent::InfraredPassStarted)));
+        assert!(passes.len() == 4 && infrared.len() == 1 && passes[0] < infrared[0] && infrared[0] < passes[1]);
+        let progress: Vec<f32> = events.iter().filter_map(|e| if let ScanEvent::Progress(p) = e { Some(*p) } else { None }).collect();
+        assert!(progress.is_sorted() && progress.last() == Some(&1.0), "the bar went back: {progress:?}");
         assert!(matches!(events.last(), Some(ScanEvent::ScanDone)));
     }
 }

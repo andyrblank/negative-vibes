@@ -2646,6 +2646,11 @@ impl Window {
                 self.set_scan_phase(tr("Final scan"));
             }
 
+            ScanEvent::InfraredPassStarted => {
+                self.imp().pass_text.borrow_mut().clear();
+                self.set_scan_phase(tr("IR scan running"));
+            }
+
             ScanEvent::Merging => {
                 self.imp().pass_text.borrow_mut().clear();
                 self.set_progress_label(tr("Merging the passes…"));
