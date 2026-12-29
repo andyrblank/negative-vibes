@@ -125,8 +125,19 @@ impl Window {
             r.set_sensitive(usable);
         }
         if let Some(n) = imp.dust_note_row.borrow().as_ref() {
-            n.set_subtitle(if allowed { tr("This scan has no infrared plane") } else { super::scan_settings::infrared_warning() });
+            // Do not offer another method for a preview: the infrared is still to come.
+            let pending = allowed && self.infrared_pending();
+            n.set_subtitle(if !allowed {
+                super::scan_settings::infrared_warning()
+            } else if pending {
+                tr("Previews have no infrared. The final scan will capture it.")
+            } else {
+                tr("This scan has no infrared plane")
+            });
             n.set_visible(!usable);
+            if let Some(software) = n.activatable_widget() {
+                software.set_visible(!pending);
+            }
         }
         if let Some(d) = imp.dust_defect_row.borrow().as_ref() {
             d.set_visible(software);

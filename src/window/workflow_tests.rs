@@ -315,6 +315,17 @@ fn check_infrared_guard(win: &Window) {
     assert_eq!(imp.scan_target.get(), Some(blank));
     assert!(!win.scan_with_ir() && !ir.is_sensitive());
     win.handle_scan_event(ScanEvent::Cancelled);
+
+    // A frame without its final scan does not look as if infrared were missing.
+    film.set_selected(0);
+    let software = note.activatable_widget().unwrap();
+    assert!(win.scan_with_ir() && note.property::<bool>("visible") && !software.property::<bool>("visible"));
+    assert_eq!(note.subtitle().as_deref(), Some(tr("Previews have no infrared. The final scan will capture it.")));
+    ir.set_active(false);
+    assert!(!win.scan_with_ir() && software.property::<bool>("visible"));
+    assert_eq!(note.subtitle().as_deref(), Some(tr("This scan has no infrared plane")));
+    ir.set_active(true);
+    assert!(win.scan_with_ir() && !software.property::<bool>("visible"));
 }
 
 #[path = "../../tests/support/immich.rs"]

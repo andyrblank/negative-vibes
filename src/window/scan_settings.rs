@@ -82,6 +82,7 @@ impl Window {
             t.set_subtitle(&format!("{} {}", first.vendor, first.model));
         }
         self.update_scan_controls();
+        self.update_dust_availability();
         self.refresh_button_watch();
     }
 
@@ -174,6 +175,12 @@ impl Window {
 
     fn ir_requested(&self) -> bool {
         self.imp().roll.borrow().as_ref().and_then(|r| r.settings.with_ir).unwrap_or_else(|| self.imp().with_ir.get())
+    }
+
+    /// The focused frame has no final scan yet, and that scan will capture infrared.
+    pub(super) fn infrared_pending(&self) -> bool {
+        let scanned = self.selected().is_some_and(|i| self.imp().roll.borrow().as_ref().and_then(|r| r.frame(i)).is_some_and(|f| f.raw.is_some()));
+        !scanned && self.imp().device_ir.get() && self.ir_requested()
     }
 
     /// The reserved frame, not the one being edited, determines the actual
@@ -327,6 +334,7 @@ impl Window {
             }
             win.imp().with_ir.set(on);
             win.schedule_autosave();
+            win.update_dust_availability();
             win.update_scan_size();
         });
         *self.imp().scan_res_row.borrow_mut() = Some(row.clone());
