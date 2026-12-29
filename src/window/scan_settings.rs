@@ -108,7 +108,7 @@ impl Window {
             move |p: &gtk::DropDown| {
                 let Some(d) = devices.get(p.selected() as usize) else { return };
                 let ir = match d.ir {
-                    IrStyle::SeparateScan => tr("Separate infrared pass"),
+                    IrStyle::SeparateScan | IrStyle::SecondImage => tr("Separate infrared pass"),
                     IrStyle::MultiFrame | IrStyle::Rgbi => tr("Infrared channel available"),
                     IrStyle::None => tr("No infrared channel reported"),
                 };

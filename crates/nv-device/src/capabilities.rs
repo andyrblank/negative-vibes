@@ -12,6 +12,10 @@ pub enum IrStyle {
     Rgbi,
     /// Infrared requires a second acquisition, using either the source or the mode.
     SeparateScan,
+    /// The Bool option `infra-red` (SANE_NAME_INFRARED). The colour image is
+    /// complete (last_frame=true); the next `sane_start`, without a cancel or
+    /// an option change in between, delivers the infrared as a GRAY image.
+    SecondImage,
     /// No infrared capability.
     None,
 }
@@ -165,6 +169,10 @@ fn detect_ir_from_options(opts: &[OptionDescriptor]) -> IrStyle {
     if opts.iter().any(|o| o.name == "infrared" && o.kind == OptionKind::Bool) {
         return IrStyle::MultiFrame;
     }
+    // May be inactive now: it can depend on the source, which is set later.
+    if opts.iter().any(|o| o.name == "infra-red" && o.kind == OptionKind::Bool) {
+        return IrStyle::SecondImage;
+    }
     IrStyle::None
 }
 
@@ -267,6 +275,14 @@ mod tests {
         let mut without_ir = opts;
         without_ir[0].constraint = OptionConstraint::StringList(vec!["Transparency Adapter".into()]);
         assert_eq!(detect_ir_from_options(&without_ir), IrStyle::None);
+    }
+
+    #[test]
+    fn the_standard_infrared_option_means_a_second_image_even_while_inactive() {
+        let mut opts = vec![opt("infra-red", OptionKind::Bool, SOFT_SELECT | SOFT_DETECT | INACTIVE)];
+        assert_eq!(detect_ir_from_options(&opts), IrStyle::SecondImage);
+        opts[0].kind = OptionKind::Int;
+        assert_eq!(detect_ir_from_options(&opts), IrStyle::None);
     }
 
     /// A sensor is the hard-select + soft-detect pair, whatever it is called:

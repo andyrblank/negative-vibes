@@ -57,7 +57,12 @@ impl AcquisitionPlan {
     pub fn scan(caps: &DeviceCapabilities, resolution_dpi: u32, with_ir: bool) -> Self {
         let mode = if with_ir && caps.ir != IrStyle::None { ir_mode_string(caps) } else { "Color".to_owned() };
         let kind = if with_ir && caps.ir != IrStyle::None { PlanKind::RgbPlusIr } else { PlanKind::Plain };
-        Self { kind, resolution_dpi, depth: *caps.depths.iter().max().unwrap_or(&8), mode, options: film_options(caps), neutralise: caps.neutralise.clone(), preview_mode: false }
+        let mut options = film_options(caps);
+        // After the source, which can enable it.
+        if with_ir && caps.ir == IrStyle::SecondImage {
+            options.push(("infra-red".to_owned(), OptionSetting::Bool(true)));
+        }
+        Self { kind, resolution_dpi, depth: *caps.depths.iter().max().unwrap_or(&8), mode, options, neutralise: caps.neutralise.clone(), preview_mode: false }
     }
 }
 
@@ -73,7 +78,7 @@ fn ir_mode_string(caps: &DeviceCapabilities) -> String {
     match caps.ir {
         IrStyle::MultiFrame => "Color+Infrared".to_owned(),
         IrStyle::Rgbi => "Color+Infrared".to_owned(),
-        IrStyle::SeparateScan => "Color".to_owned(),
+        IrStyle::SeparateScan | IrStyle::SecondImage => "Color".to_owned(),
         IrStyle::None => "Color".to_owned(),
     }
 }

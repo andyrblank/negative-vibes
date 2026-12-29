@@ -493,6 +493,7 @@ fn do_scan(
 
     let separate_ir = with_ir && caps.ir == IrStyle::SeparateScan;
     let ir_follows = with_ir && matches!(caps.ir, IrStyle::MultiFrame | IrStyle::Rgbi);
+    let second_image = with_ir && caps.ir == IrStyle::SecondImage;
 
     let passes = passes.normalised();
     if !passes.is_single() {
@@ -501,12 +502,17 @@ fn do_scan(
             let _ = evt_tx.send_blocking(ScanEvent::Error("This scanner has no exposure control, so a long exposure cannot be added. Use several samples instead.".into()));
             return;
         }
-        let ctx = MultiCtx { evt_tx, commands, ir_follows, exposure_option: exposure, passes };
+        let ctx = MultiCtx { evt_tx, commands, ir_follows, second_image, exposure_option: exposure, passes };
         if !do_multi_pass(&handle, &ctx) {
             return;
         }
-    } else if !stream_colour(&handle, evt_tx, commands, ir_follows) {
+    } else if !stream_colour(&handle, evt_tx, commands, ir_follows, second_image) {
         return;
+    } else if second_image {
+        let _ = evt_tx.send_blocking(ScanEvent::ColorFrameDone);
+        if !finish_infrared(&handle, evt_tx, read_infrared(&handle, false, evt_tx, commands)) {
+            return;
+        }
     }
 
     if separate_ir {
@@ -517,25 +523,32 @@ fn do_scan(
         } else {
             infrared.mode = "Infrared".into();
         }
-        let result = scan_infrared(&handle, &infrared, area, evt_tx, commands);
-        handle.cancel();
-        if let Err(error) = result {
-            match error {
-                ReadError::Cancelled => {
-                    let _ = evt_tx.send_blocking(ScanEvent::Cancelled);
-                    return;
-                }
-                ReadError::Failed(message) => {
-                    let _ = evt_tx.send_blocking(ScanEvent::InfraredUnavailable(message));
-                }
-            }
+        if !finish_infrared(&handle, evt_tx, scan_infrared(&handle, &infrared, area, evt_tx, commands)) {
+            return;
         }
     }
     let _ = evt_tx.send_blocking(ScanEvent::ScanDone);
 }
 
+/// End the scan after the infrared. A failure keeps the colour; false if the user cancelled.
+fn finish_infrared(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, result: Result<(), ReadError>) -> bool {
+    handle.cancel();
+    match result {
+        Ok(()) => true,
+        Err(ReadError::Cancelled) => {
+            let _ = evt_tx.send_blocking(ScanEvent::Cancelled);
+            false
+        }
+        Err(ReadError::Failed(message)) => {
+            let _ = evt_tx.send_blocking(ScanEvent::InfraredUnavailable(message));
+            true
+        }
+    }
+}
+
 /// Stream one acquisition, including any additional frames from the same start sequence.
-fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, commands: &Commands, ir_follows: bool) -> bool {
+/// `keep_open`: another image follows, which a cancel would discard.
+fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, commands: &Commands, ir_follows: bool, keep_open: bool) -> bool {
     // Scan all frames.
     let mut frame_index = 0u32;
     loop {
@@ -605,7 +618,9 @@ fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, command
 
         if params.last_frame {
             // As after sane_start: the scan stays open until it is cancelled.
-            handle.cancel();
+            if !keep_open {
+                handle.cancel();
+            }
             break;
         }
 
@@ -661,6 +676,11 @@ fn scan_infrared(handle: &dyn ScannerHandle, plan: &AcquisitionPlan, area: Optio
             return Err(ReadError::Failed("The scanner did not switch to the infrared source".into()));
         }
     }
+    read_infrared(handle, rgb_ir, evt_tx, commands)
+}
+
+/// Start and stream the infrared image. `rgb_ir`: it can arrive as RGB, of which one channel is kept.
+fn read_infrared(handle: &dyn ScannerHandle, rgb_ir: bool, evt_tx: &Sender<ScanEvent>, commands: &Commands) -> Result<(), ReadError> {
     check_cancelled(handle, commands)?;
     handle.start()?;
     let p = handle.get_parameters()?;
@@ -760,6 +780,8 @@ struct MultiCtx<'a> {
     evt_tx: &'a Sender<ScanEvent>,
     commands: &'a Commands,
     ir_follows: bool,
+    /// The infrared is a second image, after a complete colour image.
+    second_image: bool,
     exposure_option: Option<String>,
     passes: PassPlan,
 }
@@ -773,7 +795,8 @@ struct PassData {
 
 /// Scan the frame once, keeping the bytes instead of streaming them.
 /// `fraction` maps the pass's own progress into the whole job's.
-fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, fraction: &dyn Fn(f32) -> f32) -> Result<PassData, bool> {
+/// `want_ir`: also fetch the infrared, if it is a second image.
+fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, want_ir: bool, fraction: &dyn Fn(f32) -> f32) -> Result<PassData, bool> {
     let mut colour: Option<(Vec<u8>, Layout)> = None;
     let mut ir: Option<(Vec<u8>, Layout)> = None;
     let mut frame_index = 0;
@@ -820,12 +843,13 @@ fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, fraction: &dyn Fn(f3
             let _ = ctx.evt_tx.send_blocking(error.event());
             return Err(false);
         }
-        if frame_index > 0 && ctx.ir_follows && matches!(meta.format, FrameFormat::Gray) {
+        if frame_index > 0 && (ctx.ir_follows || ctx.second_image) && matches!(meta.format, FrameFormat::Gray) {
             ir = Some((data, layout));
         } else if colour.is_none() {
             colour = Some((data, layout));
         }
-        if params.last_frame {
+        let ir_next = want_ir && ctx.second_image && frame_index == 0;
+        if params.last_frame && !ir_next {
             // The scan is over: options can only be changed once the handle is idle again.
             handle.cancel();
             break;
@@ -869,7 +893,8 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
         }
         let _ = ctx.evt_tx.send_blocking(ScanEvent::PassStarted { index, total, exposure });
         let fraction = move |f: f32| (index as f32 + f) / total as f32 * 0.95;
-        let pass = match collect_pass(handle, ctx, &fraction) {
+        // The infrared of a long exposure would not be used.
+        let pass = match collect_pass(handle, ctx, !is_long, &fraction) {
             Ok(p) => p,
             Err(was_cancelled) => {
                 if was_cancelled {
@@ -1267,5 +1292,165 @@ mod genesys_tests {
         let (_, events) = scan(true, true);
         assert!(events.iter().any(|e| matches!(e, ScanEvent::DataChunk{data,..} if data.len() == 12)));
         assert!(matches!(&events[events.len() - 2..], [ScanEvent::InfraredUnavailable(_), ScanEvent::ScanDone]));
+    }
+}
+
+#[cfg(test)]
+mod second_image_tests {
+    use super::*;
+    use nv_sane::{DeviceInfo, OptionConstraint, OptionDescriptor, OptionKind, OptionUnit, OptionValue, Parameters, SetInfo};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    const W: usize = 48;
+    const H: usize = 32;
+
+    /// The convention of SANE merge request 1121, first step, on a flatbed:
+    /// `infra-red` is inactive until the film source is selected. A cancel or
+    /// an option change between the images drops the infrared.
+    #[derive(Default, Clone)]
+    struct Flatbed {
+        film: Rc<Cell<bool>>,
+        infrared: Rc<Cell<bool>>,
+        /// The image being read, or the last one: 0 none, 1 colour, 2 infrared.
+        image: Rc<Cell<u8>>,
+        offset: Rc<Cell<usize>>,
+        log: Rc<RefCell<Vec<String>>>,
+        fail_ir: bool,
+    }
+
+    impl ScannerBackend for Flatbed {
+        fn get_devices(&self, _: bool) -> nv_sane::Result<Vec<DeviceInfo>> {
+            Ok(vec![DeviceInfo { name: "flat:0".into(), backend: "flat".into(), vendor: "Maker".into(), model: "Flatbed".into(), kind: "flatbed scanner".into() }])
+        }
+        fn open(&self, _: &str) -> nv_sane::Result<Box<dyn ScannerHandle>> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl ScannerHandle for Flatbed {
+        fn all_options(&self) -> nv_sane::Result<Vec<OptionDescriptor>> {
+            let opt = |name: &str, kind, cap, constraint| OptionDescriptor {
+                index: 1,
+                name: name.into(),
+                title: name.into(),
+                desc: String::new(),
+                kind,
+                unit: OptionUnit::None,
+                size: 40,
+                cap,
+                constraint,
+            };
+            Ok(vec![
+                opt("source", OptionKind::String, 5, OptionConstraint::StringList(vec!["Flatbed".into(), "Transparency Unit".into()])),
+                opt("infra-red", OptionKind::Bool, if self.film.get() { 5 } else { 5 | 32 }, OptionConstraint::None),
+                opt("mode", OptionKind::String, 5, OptionConstraint::StringList(vec!["Color".into(), "Gray".into()])),
+                opt("resolution", OptionKind::Int, 5, OptionConstraint::WordList(vec![800.])),
+                opt("depth", OptionKind::Int, 5, OptionConstraint::WordList(vec![8., 16.])),
+                opt("exposure", OptionKind::Fixed, 5, OptionConstraint::Range { min: 1., max: 4., quant: 0. }),
+            ])
+        }
+        fn get_option(&self, _: &OptionDescriptor) -> nv_sane::Result<OptionValue> {
+            unreachable!()
+        }
+        fn set_option(&self, desc: &OptionDescriptor, value: &OptionValue) -> nv_sane::Result<SetInfo> {
+            match (desc.name.as_str(), value) {
+                ("source", OptionValue::String(s)) => self.film.set(s == "Transparency Unit"),
+                ("infra-red", OptionValue::Bool(on)) => {
+                    assert!(self.film.get(), "infra-red set before the film source");
+                    self.infrared.set(*on);
+                }
+                _ => {}
+            }
+            self.image.set(0);
+            Ok(SetInfo::default())
+        }
+        fn start(&self) -> nv_sane::Result<()> {
+            let next = if self.infrared.get() && self.image.get() == 1 { 2 } else { 1 };
+            self.log.borrow_mut().push(if next == 2 { "infrared" } else { "colour" }.into());
+            if next == 2 && self.fail_ir {
+                return Err(nv_sane::SaneError::Status { code: 9, message: "lamp failed".into() });
+            }
+            self.image.set(next);
+            self.offset.set(0);
+            Ok(())
+        }
+        fn get_parameters(&self) -> nv_sane::Result<Parameters> {
+            let format = if self.image.get() == 2 { FrameFormat::Gray } else { FrameFormat::Rgb };
+            Ok(Parameters { last_frame: true, bytes_per_line: W * 2 * format.channels() as usize, pixels_per_line: W, lines: Some(H), depth: 16, format })
+        }
+        fn read(&self, buf: &mut [u8]) -> nv_sane::Result<usize> {
+            let left = self.get_parameters()?.bytes_per_line * H - self.offset.get();
+            let n = left.min(buf.len()).min(1000);
+            buf[..n].fill(if self.image.get() == 2 { 1 } else { 2 });
+            self.offset.set(self.offset.get() + n);
+            Ok(n)
+        }
+        fn cancel(&self) {
+            self.log.borrow_mut().push("cancel".into());
+            self.image.set(0);
+        }
+    }
+
+    fn scan(scanner: &Flatbed, ir: bool, passes: PassPlan) -> Vec<ScanEvent> {
+        let (events, rx) = async_channel::unbounded();
+        let (_tx, commands) = async_channel::unbounded();
+        do_scan(scanner, &Quirks::default(), &events, &Commands::new(commands), "flat:0", 800, ir, None, passes);
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// Bytes of the colour and of the infrared, as a listener keeps them apart.
+    fn planes(events: &[ScanEvent]) -> (Vec<u8>, Vec<u8>) {
+        let (mut colour, mut ir, mut in_ir) = (vec![], vec![], false);
+        for e in events {
+            match e {
+                ScanEvent::IrFrameStarted { width_px, height_px, depth, .. } => {
+                    assert_eq!((*width_px as usize, *height_px, *depth), (W, Some(H as u32), 16));
+                    in_ir = true;
+                }
+                ScanEvent::DataChunk { data, .. } => if in_ir { &mut ir } else { &mut colour }.extend_from_slice(data),
+                _ => {}
+            }
+        }
+        (colour, ir)
+    }
+
+    #[test]
+    fn the_infrared_is_fetched_before_the_scan_is_cancelled() {
+        let scanner = Flatbed::default();
+        let events = scan(&scanner, true, PassPlan::SINGLE);
+        assert_eq!(*scanner.log.borrow(), ["colour", "infrared", "cancel"]);
+        assert_eq!(planes(&events), (vec![2; W * H * 6], vec![1; W * H * 2]));
+        assert!(matches!(&events[events.len() - 2..], [ScanEvent::IrFrameDone, ScanEvent::ScanDone]));
+        assert_eq!(events.iter().filter(|e| matches!(e, ScanEvent::ColorFrameDone)).count(), 1);
+    }
+
+    #[test]
+    fn no_infrared_unless_asked_for() {
+        let scanner = Flatbed::default();
+        let events = scan(&scanner, false, PassPlan::SINGLE);
+        assert_eq!(*scanner.log.borrow(), ["colour", "cancel"]);
+        assert!(!scanner.infrared.get() && planes(&events).1.is_empty());
+    }
+
+    #[test]
+    fn a_failing_infrared_image_keeps_the_colour() {
+        let scanner = Flatbed { fail_ir: true, ..Default::default() };
+        let events = scan(&scanner, true, PassPlan::SINGLE);
+        assert_eq!(planes(&events).0.len(), W * H * 6);
+        assert!(matches!(&events[events.len() - 2..], [ScanEvent::InfraredUnavailable(_), ScanEvent::ScanDone]));
+        assert_eq!(scanner.log.borrow().last().unwrap(), "cancel");
+    }
+
+    #[test]
+    fn several_passes_fetch_the_infrared_only_at_the_normal_exposure() {
+        let scanner = Flatbed::default();
+        let events = scan(&scanner, true, PassPlan { samples: 2, long_exposure: Some(3.0), ..PassPlan::SINGLE });
+        assert_eq!(*scanner.log.borrow(), ["colour", "infrared", "cancel", "colour", "infrared", "cancel", "colour", "cancel", "colour", "cancel"]);
+        let (colour, ir) = planes(&events);
+        assert_eq!((colour.len(), ir), (W * H * 6, vec![1; W * H * 2]));
+        assert!(matches!(events.last(), Some(ScanEvent::ScanDone)));
     }
 }
