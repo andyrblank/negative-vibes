@@ -267,6 +267,24 @@ pub(crate) mod imp {
         pub info_label: RefCell<Option<gtk::Label>>,
         pub detect_btn: RefCell<Option<gtk::Button>>,
         pub next_frame_btn: RefCell<Option<gtk::Button>>,
+        pub add_frame_btn: RefCell<Option<gtk::Button>>,
+
+        // ── A holder with several frames ──────────────────────────────────
+        /// The scanner sees several frames at once.
+        pub multi_frame: Cell<bool>,
+        /// Preview file of the holder that is in the scanner.
+        pub loaded_holder: RefCell<Option<String>>,
+        /// Size of the preview that is coming in.
+        pub arriving_size: Cell<Option<(f64, f64)>>,
+        /// `frame_rect` is a new box being drawn, not yet a frame's.
+        pub drafting: Cell<bool>,
+        /// A scanned box was pressed: a click opens its scan.
+        pub open_on_release: Cell<Option<u32>>,
+        /// The next preview is for other film.
+        pub next_holder: Cell<bool>,
+        pub holder_bar: RefCell<Option<super::holder::HolderBar>>,
+        pub box_row: RefCell<Option<adw::ActionRow>>,
+        pub strip_row: RefCell<Option<adw::ActionRow>>,
 
         // ── M3 processing ─────────────────────────────────────────────────
         /// Current processing parameters.
@@ -360,6 +378,7 @@ mod frames;
 mod google_ui;
 mod guided_ui;
 mod history;
+mod holder;
 mod immich_export;
 mod immich_ui;
 mod loupe;
@@ -657,6 +676,7 @@ impl Window {
         self.imp().loading_picture.replace(Some(loading));
         viewport_overlay.set_vexpand(true);
         *self.imp().loupe_frame.borrow_mut() = Some(loupe);
+        canvas_box.append(&self.build_holder_bar());
         canvas_box.append(&viewport_overlay);
 
         let main_stack = gtk::Stack::new();
@@ -837,7 +857,7 @@ impl Window {
 
         // Narrow windows (a phone, a small tile): the side panels slide over the picture
         // instead of taking room from it (HIG: adaptive down to 360 px).
-        for (limit, narrow, tiny) in [(1180, false, false), (920, true, false), (560, true, true)] {
+        for (limit, narrow, tiny) in [(1180, false, false), (1000, true, false), (560, true, true)] {
             let rule = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("max-width: {limit}sp")).expect("a valid condition"));
             for split in [&inner_split, &guide_split] {
                 rule.add_setter(split, "collapsed", Some(&true.to_value()));
@@ -882,6 +902,7 @@ impl Window {
         *self.imp().info_label.borrow_mut() = Some(info_label.clone());
         *self.imp().detect_btn.borrow_mut() = Some(detect_btn.clone());
         *self.imp().next_frame_btn.borrow_mut() = Some(next_frame_btn.clone());
+        *self.imp().add_frame_btn.borrow_mut() = Some(add_frame_btn.clone());
         *self.imp().frame_overlay.borrow_mut() = Some(frame_overlay.clone());
         self.setup_frame_overlay(&frame_overlay);
         self.setup_loupe_pointer(&frame_overlay);
@@ -1131,6 +1152,7 @@ impl Window {
         analyse_row.add_suffix(&analyse_reset);
         analyse_row.add_suffix(&analyse_btn);
         roll_group.add(&analyse_row);
+        roll_group.add(&self.build_strip_row());
         let weak = self.downgrade();
         analyse_btn.connect_clicked(move |_| {
             if let Some(win) = weak.upgrade() {
@@ -2100,6 +2122,7 @@ impl Window {
     fn set_frame_rect(&self, rect: Option<[f64; 4]>) {
         self.imp().frame_rect.set(rect);
         self.update_scan_size();
+        self.update_box_row();
         if let Some(a) = self.imp().frame_overlay.borrow().as_ref() {
             a.queue_draw();
         }
@@ -2116,7 +2139,9 @@ impl Window {
             let Some((iw, ih)) = win.canvas_image_size() else { return };
             let content = geom::content_rect(wid as f64, hei as f64, iw, ih);
             let (cx, cy, cw, ch) = content;
-            if let Some(rect) = win.frame_rect() {
+            if win.holder_view() {
+                win.draw_holder(cr, content);
+            } else if let Some(rect) = win.frame_rect() {
                 let rect = win.orientation().rect_from_source(rect);
                 let (x, y) = (cx + rect[0] * cw, cy + rect[1] * ch);
                 let (w, h) = ((rect[2] - rect[0]) * cw, (rect[3] - rect[1]) * ch);
@@ -2178,6 +2203,15 @@ impl Window {
             }
             let (Some((iw, ih)), Some(widget)) = (win.canvas_image_size(), g.widget()) else { return };
             let c = geom::content_rect(widget.width() as f64, widget.height() as f64, iw, ih);
+            if win.holder_view() {
+                start_c.set(None);
+                match win.holder_press(x, y, c) {
+                    holder::Press::Grab(grab, view) => grabbed_c.set(Some((grab, view))),
+                    holder::Press::Draw => start_c.set(geom::point_to_frac(x, y, c)),
+                    holder::Press::Nothing => {}
+                }
+                return;
+            }
             if let Some(view) = win.frame_rect().map(|r| win.orientation().rect_from_source(r))
                 && let Some(grab) = geom::hit_test(view, x, y, c, HANDLE_REACH)
             {
@@ -2220,9 +2254,13 @@ impl Window {
         });
 
         let win_weak = self.downgrade();
-        drag.connect_drag_end(move |_, _, _| {
+        drag.connect_drag_end(move |_, dx, dy| {
             let Some(win) = win_weak.upgrade() else { return };
             start.set(None);
+            if win.imp().canvas_tool.get() == imp::CanvasTool::Frame && (win.holder_view() || win.imp().drafting.get()) {
+                win.holder_release(grabbed.take().map(|(_, view)| view), dx.hypot(dy) >= 4.0);
+                return;
+            }
             if grabbed.take().is_some() {
                 win.persist_frame_rect();
                 return;
@@ -2248,11 +2286,15 @@ impl Window {
             let (Some(win), Some(widget)) = (win_weak.upgrade(), m.widget()) else { return };
             let mut name = None;
             if win.imp().canvas_tool.get() == imp::CanvasTool::Frame
-                && let (Some(rect), Some((iw, ih))) = (win.frame_rect(), win.canvas_image_size())
+                && let Some((iw, ih)) = win.canvas_image_size()
             {
                 let c = geom::content_rect(widget.width() as f64, widget.height() as f64, iw, ih);
-                let view = win.orientation().rect_from_source(rect);
-                name = geom::hit_test(view, x, y, c, HANDLE_REACH).map(|g| match g {
+                let grab = if win.holder_view() {
+                    win.holder_cursor(x, y, c)
+                } else {
+                    win.frame_rect().and_then(|r| geom::hit_test(win.orientation().rect_from_source(r), x, y, c, HANDLE_REACH))
+                };
+                name = grab.map(|g| match g {
                     geom::Grab::Move => "move",
                     geom::Grab::Edge(-1, -1) => "nw-resize",
                     geom::Grab::Edge(1, -1) => "ne-resize",
@@ -2290,8 +2332,14 @@ impl Window {
         // Right-click: back to the whole window.
         let clear = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         let win_weak = self.downgrade();
-        clear.connect_pressed(move |_, _, _, _| {
+        clear.connect_pressed(move |g, _, x, y| {
             if let Some(win) = win_weak.upgrade() {
+                if win.holder_view() {
+                    if let (Some((iw, ih)), Some(w)) = (win.canvas_image_size(), g.widget()) {
+                        win.holder_right_click(x, y, geom::content_rect(w.width() as f64, w.height() as f64, iw, ih));
+                    }
+                    return;
+                }
                 win.set_frame_rect(None);
                 win.persist_frame_rect();
             }
@@ -2361,7 +2409,15 @@ impl Window {
         // Preview on a finished frame always starts another one. Reserve the
         // destination now, before the user can navigate to an earlier image.
         let scanned = self.selected().is_some_and(|idx| imp.roll.borrow().as_ref().and_then(|r| r.frame(idx)).is_some_and(|f| f.raw.is_some()));
-        let Some(idx) = self.ensure_roll_and_frame(advance || scanned) else {
+        let mut fresh = advance || scanned;
+        if imp.multi_frame.get() && !imp.calibrate_after_scan.get() {
+            let target = self.preview_target(imp.next_holder.get());
+            fresh = target.is_none();
+            if target.is_some() && target != self.selected() {
+                self.select_only(target);
+            }
+        }
+        let Some(idx) = self.ensure_roll_and_frame(fresh) else {
             self.end_batch();
             return;
         };
@@ -2460,6 +2516,10 @@ impl Window {
         Some(idx)
     }
     fn add_frame(&self) {
+        if self.imp().multi_frame.get() {
+            self.add_box();
+            return;
+        }
         if self.imp().busy.get() {
             return;
         }
@@ -2488,6 +2548,7 @@ impl Window {
                     self.imp().device_exposure.set(false);
                     self.imp().film_window_mm.set(None);
                     self.imp().manual_advance.set(false);
+                    self.set_multi_frame(false);
                     self.take_advance();
                     self.set_header_scanner("");
                     if let Some(r) = self.imp().ir_row.borrow().as_ref() {
@@ -2550,6 +2611,9 @@ impl Window {
 
             ScanEvent::ScanStarted { width_px, height_px, bytes_per_line, depth, channels } => {
                 let buf = FrameBuf::with_stride(width_px, height_px, depth, channels, bytes_per_line);
+                if self.imp().scan_kind.get() == imp::ScanKind::Preview {
+                    self.imp().arriving_size.set(Some((f64::from(width_px), f64::from(buf.effective_height()))));
+                }
                 self.imp().receiving_ir.set(false);
                 self.imp().incoming_buf.replace(Some(buf));
                 self.imp().last_preview_draw.set(None);
@@ -2875,7 +2939,9 @@ impl Window {
             win.update_info_label();
             if saved {
                 win.imp().preview_view.borrow_mut().remove(&frame_idx);
-                if win.selected() == Some(frame_idx) {
+                // With more boxes to scan, or one being drawn, the holder stays on screen.
+                let stay = win.holder_view() && (!win.imp().batch.borrow().is_empty() || win.imp().drafting.get());
+                if win.selected() == Some(frame_idx) && !stay {
                     win.load_selected_frame(frame_idx);
                 }
                 win.spawn_thumbnails(vec![frame_idx]);

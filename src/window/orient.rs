@@ -23,6 +23,9 @@ impl Window {
     /// The orientation of the picture on the canvas: the selected frame's, or
     /// the one a loose file (opened without a roll) was given.
     pub(super) fn orientation(&self) -> Orientation {
+        if self.holder_view() {
+            return self.holder_orientation();
+        }
         match *self.imp().selected_frame.borrow() {
             Some(idx) if self.imp().roll.borrow().as_ref().is_some_and(|r| r.frame(idx).is_some()) => self.orientation_of(idx),
             _ => self.imp().loose_orientation.get(),
@@ -36,6 +39,9 @@ impl Window {
 
     /// The straightening of the picture on the canvas.
     pub(super) fn angle(&self) -> f32 {
+        if self.holder_view() {
+            return 0.0;
+        }
         match *self.imp().selected_frame.borrow() {
             Some(idx) if self.imp().roll.borrow().as_ref().is_some_and(|r| r.frame(idx).is_some()) => self.angle_of(idx),
             _ => self.imp().loose_angle.get(),

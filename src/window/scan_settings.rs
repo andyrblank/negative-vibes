@@ -80,14 +80,15 @@ impl Window {
         self.fill_resolutions();
         let manual = first.holder == nv_device::HolderKind::ManualAdvance;
         self.imp().manual_advance.set(manual);
+        self.set_multi_frame(!manual);
         if !manual {
             self.take_advance();
         }
         if let Some(b) = self.imp().detect_btn.borrow().as_ref() {
-            b.set_visible(!manual);
+            b.set_visible(false);
         }
         if let Some(b) = self.imp().next_frame_btn.borrow().as_ref() {
-            b.set_visible(manual);
+            b.set_visible(true);
         }
         if !self.has_image() {
             self.set_page("insert-film");
@@ -368,6 +369,7 @@ impl Window {
         let size = adw::ActionRow::builder().title(tr("File Size")).subtitle("").build();
         size.add_css_class("property");
         group.add(&row);
+        group.add(&self.build_box_row());
         let ir = adw::SwitchRow::builder().title(tr("Capture Infrared")).subtitle(infrared_description()).visible(false).build();
         group.add(&ir);
         let samples = adw::SpinRow::builder().title(tr("Samples")).adjustment(&gtk::Adjustment::new(1.0, 1.0, nv_acquire::passes::MAX_SAMPLES as f64, 1.0, 1.0, 0.0)).build();
@@ -501,7 +503,10 @@ impl Window {
             r.set_subtitle(if allowed { infrared_description() } else { infrared_warning() });
         }
         let Some(row) = self.imp().scan_size_row.borrow().clone() else { return };
-        let Some(window) = self.imp().film_window_mm.get() else {
+        // A flatbed's film window is what its preview covers.
+        let window = self.imp().film_window_mm.get().or_else(|| self.holder_window_mm());
+        row.set_visible(window.is_some() || !self.imp().multi_frame.get());
+        let Some(window) = window else {
             row.set_subtitle(tr("Connect a scanner to see the size"));
             return;
         };

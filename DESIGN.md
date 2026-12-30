@@ -970,6 +970,14 @@ picture in a third split view.
   Frames, Scan All Frames, Scan Raw Only), the scan resolution, Export, the export queue, Open
   Roll and the inspector toggle. Undo and redo are actions (Ctrl+Z,
   Ctrl+Y), not header buttons.
+- **Holder view** (multi-frame scanners, `src/window/holder.rs`): the preview shows the whole
+  holder lying down, with a numbered box for every frame that shares it. Drag on bare film for a
+  new box, drag a box to move or resize it, right-click to remove it. **Add Box** puts one of the
+  same size next to the last. **Scan N Frames** scans every box still to be scanned; each shows
+  whether it waits, is being scanned or is done, and a click on a finished one opens its scan.
+  Preview again keeps the boxes; **Next Holder** goes on in the same roll. Only the holder in the
+  scanner is scanned. **Match This Strip** analyses the frames beside the selected one alone:
+  strips of different films may lie side by side, so nothing is matched unasked.
 - **Frames sidebar:** frame thumbnails with number, state and keep/reject; Add Frame, Detect
   Frames, or **Next Frame** on a manual-advance scanner.
 - **Canvas:** a custom widget with zoom and pan, the frame rectangle with handles (Shift locks
@@ -983,7 +991,7 @@ picture in a third split view.
   size of the rectangle, infrared, samples and multi-exposure.
 - **Bottom bar:** zoom, rotate and flip, the tool toggles (Frame, Pipette, Densitometer, Protect,
   Heal, Unmask, Loupe, HQ), Before/After and the Map.
-- **Adaptive layout.** The window goes down to 360 px wide. Below 860 sp both side panels slide
+- **Adaptive layout.** The window goes down to 360 px wide. Below 1000 sp both side panels slide
   over the picture and the header bar keeps Preview, Scan and the menu; the title, Export, Open
   Roll and the inspector toggle move into the main menu.
 

@@ -2428,3 +2428,81 @@ msgstr "Edita"
 
 msgid "The scanner is working. Choose another when it has finished."
 msgstr "L'escàner està treballant. Trieu-ne un altre quan hagi acabat."
+
+msgid "Drag a box around the first negative"
+msgstr "Arrossegueu un requadre al voltant del primer negatiu"
+
+msgid "This frame is from an earlier holder. Put that film back and preview it again."
+msgstr "Aquest fotograma és d'un portanegatius anterior. Torneu a posar aquella pel·lícula i feu una altra previsualització."
+
+msgid "There is no room for another box here. Drag one on the film instead."
+msgstr "Aquí no hi cap cap altre requadre. Arrossegueu-ne un sobre la pel·lícula."
+
+msgid "This frame is scanned. Use Delete in the frame menu to remove it."
+msgstr "Aquest fotograma està escanejat. Useu Suprimeix al menú del fotograma per treure'l."
+
+msgid "Select a frame with a box on the holder first."
+msgstr "Seleccioneu primer un fotograma amb requadre al portanegatius."
+
+msgid "This strip has one frame: there is nothing to match it with."
+msgstr "Aquesta tira té un sol fotograma: no hi ha res amb què igualar-lo."
+
+msgid "Go On to the Next Holder?"
+msgstr "Voleu passar al portanegatius següent?"
+
+msgid "Boxes on this holder still to be scanned: {left}. They stay in the roll."
+msgstr "Requadres d'aquest portanegatius per escanejar: {left}. Es queden al rodet."
+
+msgid "Preview Next Holder"
+msgstr "Previsualitza el següent"
+
+msgid "Back to Holder"
+msgstr "Torna al portanegatius"
+
+msgid "Remove Box"
+msgstr "Treu el requadre"
+
+msgid "Take the selected box off the holder"
+msgstr "Treu el requadre seleccionat del portanegatius"
+
+msgid "Box Size"
+msgstr "Mida del requadre"
+
+msgid "Use for All"
+msgstr "Usa-la a tots"
+
+msgid "Give every box still to be scanned this size"
+msgstr "Dona aquesta mida a tots els requadres per escanejar"
+
+msgid "Match This Strip"
+msgstr "Iguala aquesta tira"
+
+msgid "The frames beside this one on the holder, and no others"
+msgstr "Els fotogrames del costat d'aquest al portanegatius, i cap altre"
+
+msgid "Match"
+msgstr "Iguala"
+
+msgid "Next Holder"
+msgstr "Portanegatius següent"
+
+msgid "Preview more film for this roll"
+msgstr "Previsualitza més pel·lícula per a aquest rodet"
+
+msgid "Add Box"
+msgstr "Afegeix un requadre"
+
+msgid "Drag around a negative to add a box; right-click a box to remove it"
+msgstr "Arrossegueu al voltant d'un negatiu per afegir un requadre; clic dret en un requadre per treure'l"
+
+msgid "Every box is scanned. Click one to open it."
+msgstr "Tots els requadres estan escanejats. Feu clic en un per obrir-lo."
+
+msgid "Boxes: {all}. Scanned: {done}."
+msgstr "Requadres: {all}. Escanejats: {done}."
+
+msgid "Scan {n} Frames"
+msgstr "Escaneja {n} fotogrames"
+
+msgid "Scan every box that is not scanned yet (Ctrl+Shift+Return)"
+msgstr "Escaneja tots els requadres pendents (Ctrl+Maj+Retorn)"

@@ -38,6 +38,12 @@ impl Window {
         let imp = self.imp();
         let multi = frames.len() > 1;
         let same_focus = self.selected() == focus && focus.is_some();
+        // A scanned frame shows its holder until another is picked, then its scan again.
+        if imp.multi_frame.get()
+            && let Some(old) = self.selected().filter(|_| !same_focus)
+        {
+            imp.preview_view.borrow_mut().remove(&old);
+        }
         if *imp.selected_frames.borrow() != frames {
             imp.group_history.replace(GroupHistory::default());
         }

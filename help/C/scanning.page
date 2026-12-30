@@ -16,6 +16,17 @@
     <item><title><gui>Multi-Exposure</gui> and <gui>Long Exposure</gui></title><p>On scanners that can change their exposure, adds a scan with more light and merges it in. It makes the darkest parts of dense film cleaner. It also takes a scan longer than the normal one.</p></item>
   </terms>
   <note><p>Several samples and multi-exposure are available up to 3600 ppi, because the passes have to be held in memory while they are merged.</p></note>
+  <section id="holder"><title>Several negatives in one holder</title>
+    <p>On a flatbed scanner with a film holder, one preview shows all the film at once.</p>
+    <steps>
+      <item><p>Fill the holder and press <gui>Preview</gui>.</p></item>
+      <item><p>Drag a box around the first negative. <gui>Add Box</gui> puts the next one beside it, of the same size. Drag a box to move it, or its edges to resize it, and right-click it to remove it.</p></item>
+      <item><p>Press <gui>Scan</gui>. It says how many frames it will scan, and scans each box on its own.</p></item>
+      <item><p>Click a finished box to open its scan. <gui>Back to Holder</gui> returns.</p></item>
+      <item><p>For more film, press <gui>Next Holder</gui>. The new frames go in the same roll.</p></item>
+    </steps>
+    <p>To give the negatives of one strip the same conversion, select one of them and press <gui>Match</gui> next to <gui>Match This Strip</gui>, on the <gui>Conversion</gui> page. Do this for each strip if they are of different films.</p>
+  </section>
   <section id="buttons"><title>Scan buttons</title>
     <list>
       <item><p><gui>Scan</gui> scans the selected frame (<keyseq><key>Ctrl</key><key>Enter</key></keyseq>).</p></item>

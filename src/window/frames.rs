@@ -124,6 +124,9 @@ impl Window {
     /// buffer and remains usable throughout the scan and the disk write.
     pub(super) fn set_busy(&self, busy: bool) {
         self.imp().busy.set(busy);
+        if !busy {
+            self.imp().arriving_size.set(None);
+        }
         // Only the scan target changed. Leave the focused editor and
         // controls in all the other rows in place, including on cancel.
         let target = if busy { self.imp().scan_target.get() } else { self.imp().scan_target.take() };
@@ -132,6 +135,7 @@ impl Window {
         }
         if busy {
             self.set_scan_controls_sensitive(false, false);
+            self.holder_changed();
         } else {
             self.update_scan_controls();
         }
@@ -155,7 +159,13 @@ impl Window {
             return;
         }
         let ready = self.device_ready();
-        self.set_scan_controls_sensitive(ready, ready && (self.imp().preview_ready.get() || self.advancing()));
+        let film = if self.imp().multi_frame.get() {
+            !self.frames_to_scan().is_empty() || (self.imp().preview_ready.get() && self.frame_rect().is_some())
+        } else {
+            self.imp().preview_ready.get() || self.advancing()
+        };
+        self.set_scan_controls_sensitive(ready, ready && film);
+        self.holder_changed();
     }
 
     // ── Selection and loading ─────────────────────────────────────────────────
@@ -255,6 +265,7 @@ impl Window {
         }
         self.imp().preview_ready.set(src.is_preview);
         self.inspector_follows(!src.is_preview);
+        self.update_scan_size();
         self.update_scan_controls();
         self.update_info_label();
     }
@@ -381,11 +392,12 @@ impl Window {
         }
         self.imp().suppress_select.set(false);
         self.sync_list_selection();
+        self.update_scan_controls();
     }
 
     /// Frame actions are shared by the toolbar, keyboard and context menu.
     pub(super) fn setup_frames(&self) {
-        let actions: [(&str, fn(&Window)); 11] = [
+        let actions: [(&str, fn(&Window)); 12] = [
             ("select-all-frames", |w| {
                 if let Some(list) = w.imp().frame_list.borrow().as_ref() {
                     list.select_all();
@@ -401,13 +413,16 @@ impl Window {
             ("next-frame", |w| w.select_relative(1)),
             ("prev-frame", |w| w.select_relative(-1)),
             ("advance-holder", |w| w.show_advance_banner()),
+            ("next-holder", |w| w.next_holder()),
         ];
         for (name, f) in actions {
             let action = gio::SimpleAction::new(name, None);
             let weak = self.downgrade();
             action.connect_activate(move |_, _| {
                 if let Some(win) = weak.upgrade()
-                    && (!win.imp().busy.get() || !matches!(name, "detect-frames" | "advance-holder"))
+                    && (!win.imp().busy.get() || !matches!(name, "detect-frames" | "advance-holder" | "next-holder"))
+                    // It takes a holder with two strips for one frame.
+                    && !(name == "detect-frames" && win.imp().multi_frame.get())
                 {
                     f(&win);
                 }
@@ -564,7 +579,9 @@ impl Window {
                     return;
                 }
             };
+            let mut old = None;
             if let Some(f) = win.imp().roll.borrow_mut().as_mut().and_then(|r| r.frame_mut(idx)) {
+                old = f.preview.take();
                 if f.preview_size != Some(size) {
                     f.geometry.crop = None;
                 }
@@ -573,6 +590,7 @@ impl Window {
                 f.preview_dpi = Some(win.imp().acquisition_dpi.get());
                 f.state = FrameState::Previewed;
             }
+            let unused = win.move_boxes(idx, old);
             if win.selected() == Some(idx) {
                 win.clear_canvas();
                 win.imp().displayed_file.replace(Some(path));
@@ -585,6 +603,9 @@ impl Window {
             win.set_busy(false);
             win.spawn_thumbnails(vec![idx]);
             if win.save_roll().is_some() {
+                if let Some(file) = unused.and_then(|name| win.raw_file(&name)) {
+                    let _ = std::fs::remove_file(file);
+                }
                 win.on_scan_done(idx);
             } else {
                 win.end_batch();
@@ -684,7 +705,7 @@ impl Window {
         entry.select_region(0, -1);
     }
 
-    fn removable(&self, indices: &[u32]) -> bool {
+    pub(super) fn removable(&self, indices: &[u32]) -> bool {
         let imp = self.imp();
         let protected = imp.scan_target.get().is_some_and(|i| indices.contains(&i))
             || imp.batch.borrow().iter().any(|i| indices.contains(i))
@@ -729,11 +750,12 @@ impl Window {
         dialog.present();
     }
 
-    fn delete_frames(&self, targets: &[u32]) {
+    pub(super) fn delete_frames(&self, targets: &[u32]) {
         let imp = self.imp();
         let Some(mut roll) = imp.roll.borrow().clone() else { return };
         let Some(root) = imp.roll_root.borrow().clone() else { return };
         let pos = roll.frames.iter().position(|f| targets.contains(&f.index)).unwrap_or_default();
+        let holder = self.selected().and_then(|i| roll.frame(i)?.preview.clone());
         let mut files = std::collections::HashSet::new();
         for &idx in targets {
             if let Some(frame) = roll.delete_frame(idx) {
@@ -741,7 +763,7 @@ impl Window {
                 files.extend(frame.raw.map(|raw| raw.filename));
             }
         }
-        let neighbour = roll.frames.get(pos.min(roll.frames.len().saturating_sub(1))).map(|f| f.index);
+        let neighbour = self.left_on_holder(&roll, holder.as_ref()).or_else(|| roll.frames.get(pos.min(roll.frames.len().saturating_sub(1))).map(|f| f.index));
         for f in &roll.frames {
             if let Some(p) = &f.preview {
                 files.remove(p);
@@ -914,6 +936,7 @@ impl Window {
         self.imp().thumb_version.borrow_mut().clear();
         self.imp().thumbs.borrow_mut().clear();
         self.imp().thumb_negative.borrow_mut().clear();
+        self.imp().loaded_holder.take();
         self.rebuild_frame_list();
         self.clear_canvas();
         self.set_page(if self.device_ready() { "insert-film" } else { "no-scanner" });

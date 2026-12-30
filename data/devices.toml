@@ -47,3 +47,8 @@ exposure-option = "exposure"   # factor 1.0..4.0, linear
 neutralise = { "auto-wb" = false, "ir-clean" = false }
 preview-dpi = 600         # 16.5 s at 600 dpi
 streaming-progress = true
+
+# A flatbed with a holder for two strips of 35 mm film: one preview shows them all.
+[[device]]
+match = { backend = "epson_v500", model = "V500" }
+holder = "multi-frame"

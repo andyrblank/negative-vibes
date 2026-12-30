@@ -108,7 +108,7 @@ impl Window {
     /// Register the scan actions: the Scan button's menu and its shortcuts.
     pub(super) fn setup_batch(&self) {
         let actions: [(&str, fn(&Window)); 4] =
-            [("scan-selected", |w| w.scan_selected(false)), ("scan-all", |w| w.scan_all()), ("scan-raw-only", |w| w.scan_selected(true)), ("stop", |w| w.stop())];
+            [("scan-selected", |w| w.scan_if_boxed(false)), ("scan-all", |w| w.scan_all()), ("scan-raw-only", |w| w.scan_if_boxed(true)), ("stop", |w| w.stop())];
         for (name, f) in actions {
             let action = gio::SimpleAction::new(name, None);
             let weak = self.downgrade();
@@ -118,6 +118,13 @@ impl Window {
                 }
             });
             self.add_action(&action);
+        }
+    }
+
+    /// On a flatbed, never the whole bed because a box was forgotten.
+    fn scan_if_boxed(&self, raw_only: bool) {
+        if self.imp().busy.get() || self.box_can_scan() {
+            self.scan_selected(raw_only);
         }
     }
 
@@ -139,7 +146,7 @@ impl Window {
                 self.show_toast(tr("No scanner is ready"));
                 return;
             }
-            let frames: Vec<_> = imp.roll.borrow().as_ref().map(|r| r.frames_to_scan()).unwrap_or_default().into_iter().filter(|idx| selection.contains(idx)).collect();
+            let frames: Vec<_> = self.frames_to_scan().into_iter().filter(|idx| selection.contains(idx)).collect();
             if frames.is_empty() {
                 self.show_toast(tr("No previewed frames left to scan"));
                 return;
@@ -188,7 +195,7 @@ impl Window {
             return;
         }
 
-        let frames = imp.roll.borrow().as_ref().map(|r| r.frames_to_scan()).unwrap_or_default();
+        let frames = self.frames_to_scan();
         if frames.is_empty() {
             self.show_toast(tr("No previewed frames left to scan"));
             return;
@@ -204,6 +211,7 @@ impl Window {
     fn scan_next_in_batch(&self) {
         let imp = self.imp();
         let Some(idx) = imp.batch.borrow_mut().pop_front() else { return };
+        self.follow_batch(idx);
 
         // The crop is in preview pixels; the scanner wants fractions of its window.
         let area = imp.roll.borrow().as_ref().and_then(|r| r.frame(idx)).and_then(|f| {

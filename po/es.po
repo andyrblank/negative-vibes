@@ -2428,3 +2428,81 @@ msgstr "Editar"
 
 msgid "The scanner is working. Choose another when it has finished."
 msgstr "El escáner está trabajando. Elija otro cuando haya terminado."
+
+msgid "Drag a box around the first negative"
+msgstr "Arrastre un recuadro alrededor del primer negativo"
+
+msgid "This frame is from an earlier holder. Put that film back and preview it again."
+msgstr "Este fotograma es de un portanegativos anterior. Vuelva a colocar esa película y haga otra previsualización."
+
+msgid "There is no room for another box here. Drag one on the film instead."
+msgstr "Aquí no cabe otro recuadro. Arrastre uno sobre la película."
+
+msgid "This frame is scanned. Use Delete in the frame menu to remove it."
+msgstr "Este fotograma está escaneado. Use Eliminar en el menú del fotograma para quitarlo."
+
+msgid "Select a frame with a box on the holder first."
+msgstr "Seleccione primero un fotograma con recuadro en el portanegativos."
+
+msgid "This strip has one frame: there is nothing to match it with."
+msgstr "Esta tira tiene un solo fotograma: no hay con qué igualarlo."
+
+msgid "Go On to the Next Holder?"
+msgstr "¿Pasar al siguiente portanegativos?"
+
+msgid "Boxes on this holder still to be scanned: {left}. They stay in the roll."
+msgstr "Recuadros de este portanegativos por escanear: {left}. Se quedan en el carrete."
+
+msgid "Preview Next Holder"
+msgstr "Previsualizar el siguiente"
+
+msgid "Back to Holder"
+msgstr "Volver al portanegativos"
+
+msgid "Remove Box"
+msgstr "Quitar recuadro"
+
+msgid "Take the selected box off the holder"
+msgstr "Quitar el recuadro seleccionado del portanegativos"
+
+msgid "Box Size"
+msgstr "Tamaño del recuadro"
+
+msgid "Use for All"
+msgstr "Usar en todos"
+
+msgid "Give every box still to be scanned this size"
+msgstr "Dar este tamaño a todos los recuadros por escanear"
+
+msgid "Match This Strip"
+msgstr "Igualar esta tira"
+
+msgid "The frames beside this one on the holder, and no others"
+msgstr "Los fotogramas junto a este en el portanegativos, y ningún otro"
+
+msgid "Match"
+msgstr "Igualar"
+
+msgid "Next Holder"
+msgstr "Siguiente portanegativos"
+
+msgid "Preview more film for this roll"
+msgstr "Previsualizar más película para este carrete"
+
+msgid "Add Box"
+msgstr "Añadir recuadro"
+
+msgid "Drag around a negative to add a box; right-click a box to remove it"
+msgstr "Arrastre alrededor de un negativo para añadir un recuadro; clic derecho en un recuadro para quitarlo"
+
+msgid "Every box is scanned. Click one to open it."
+msgstr "Todos los recuadros están escaneados. Haga clic en uno para abrirlo."
+
+msgid "Boxes: {all}. Scanned: {done}."
+msgstr "Recuadros: {all}. Escaneados: {done}."
+
+msgid "Scan {n} Frames"
+msgstr "Escanear {n} fotogramas"
+
+msgid "Scan every box that is not scanned yet (Ctrl+Shift+Return)"
+msgstr "Escanear todos los recuadros pendientes (Ctrl+Mayús+Intro)"

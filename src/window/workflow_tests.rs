@@ -207,6 +207,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
     check_dust_pair_export(&win);
     super::batch::check_advance_buttons(&win);
     check_infrared_guard(&win);
+    check_holder(&win, &dir);
     win.close();
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -547,6 +548,202 @@ fn check_inspector_halves(win: &Window) {
     assert!(edit.is_active());
 }
 
+/// Two strips of film between the lamp's bare light: 68.6 by 236.2 mm at 300 dpi.
+fn feed_holder(win: &Window) {
+    let (w, h) = (810usize, 2790usize);
+    let mut px = vec![250u8; w * h * 3];
+    for (y, row) in px.chunks_mut(w * 3).enumerate() {
+        for (x, p) in row.chunks_mut(3).enumerate() {
+            let on_film = (20..790).contains(&x) && !(385..425).contains(&x);
+            if on_film {
+                let across = if x < 400 { x - 20 } else { x - 425 };
+                let picture = (40..320).contains(&across) && y > 60 && (y - 60) % 449 < 425;
+                let shade = (y / 7 + x / 5) % 60;
+                p.copy_from_slice(&if picture { [150 - shade as u8, 80 - shade as u8 / 2, 45 - shade as u8 / 3] } else { [170, 95, 55] });
+            }
+        }
+    }
+    win.handle_scan_event(ScanEvent::ScanStarted { width_px: w as u32, height_px: Some(h as u32), bytes_per_line: w * 3, depth: 8, channels: 3 });
+    win.handle_scan_event(ScanEvent::DataChunk { offset: 0, data: px });
+}
+
+/// A flatbed: one preview, a box around each negative, one button that scans them all.
+fn check_holder(win: &Window, dir: &std::path::Path) {
+    use nv_device::{DeviceCapabilities, HolderKind, IrStyle};
+    let imp = win.imp();
+    let idle = || wait_for(|| !imp.busy.get() && !imp.analysing.get());
+    let action = |name: &str| gio::prelude::ActionGroupExt::activate_action(win, name, None);
+    let label = || imp.scan_btn.borrow().as_ref().unwrap().label().unwrap().to_string();
+    let crop = |i: u32| imp.roll.borrow().as_ref().unwrap().frame(i).unwrap().geometry.crop;
+    let preview = |i: u32| imp.roll.borrow().as_ref().unwrap().frame(i).unwrap().preview.clone().unwrap();
+    win.use_scanner(&DeviceCapabilities {
+        device_name: "epson_v500:libusb:001:003".into(),
+        vendor: "Epson".into(),
+        model: "Perfection V500 Photo".into(),
+        has_film_source: true,
+        film_source_value: Some("Transparency Unit".into()),
+        ir_source_value: None,
+        ir: IrStyle::SecondImage,
+        ir_registered: false,
+        depths: vec![8, 16],
+        resolutions: vec![300, 3200],
+        scan_area_mm: Some([0., 0., 68.6, 236.2]),
+        film_window_mm: None,
+        has_preview_option: true,
+        exposure_option: None,
+        holder: HolderKind::MultiFrame,
+        streaming_progress: false,
+        recommended_dpi: None,
+        neutralise: vec![],
+        buttons: vec![],
+    });
+    assert!(win.create_named_roll(dir, "Holder", false));
+    assert!(!imp.detect_btn.borrow().as_ref().unwrap().is_visible());
+    let next = imp.next_frame_btn.borrow().clone().unwrap();
+    assert!(next.is_visible() && next.action_name().as_deref() == Some("win.next-holder"));
+
+    win.start_preview();
+    feed_holder(win);
+    assert_eq!(win.orientation().rotation, 3, "lies down while it comes in");
+    win.handle_scan_event(ScanEvent::ScanDone);
+    idle();
+    wait_for(|| win.has_image());
+    assert!(win.holder_view() && win.orientation().rotation == 3);
+    // Nothing to scan before there is a box, not even the whole bed.
+    assert!(!imp.scan_btn.borrow().as_ref().unwrap().is_sensitive());
+    action("scan-selected");
+    assert!(!imp.busy.get());
+
+    // Draw the first box, in the coordinates of the holder as shown.
+    let content = (0.0, 0.0, 1000.0, 290.0);
+    let draw = |r: [f64; 4]| {
+        assert!(matches!(win.holder_press(r[0] * 1000.0, r[1] * 290.0, content), super::holder::Press::Draw));
+        win.set_frame_rect(Some(win.orientation().rect_to_source(r)));
+        win.holder_release(None, true);
+    };
+    draw([0.022, 0.06, 0.174, 0.41]);
+    assert_eq!((win.selected_indices(), win.all_frame_indices()), (vec![1], vec![1]));
+    assert_eq!(win.orientation_of(1).rotation, 3, "the picture starts as the holder is shown");
+    assert_eq!(label(), "Scan");
+    // A click on bare film draws nothing.
+    win.holder_press(900.0, 280.0, content);
+    win.holder_release(None, false);
+    assert_eq!(win.all_frame_indices(), [1]);
+
+    // The next five of the strip, of the same size, and one on the other strip.
+    for _ in 0..5 {
+        win.add_box();
+    }
+    assert_eq!(win.all_frame_indices(), [1, 2, 3, 4, 5, 6]);
+    let [_, y1, w1, h1] = crop(1).unwrap();
+    let [x2, y2, w2, h2] = crop(2).unwrap();
+    assert!(w1.abs_diff(w2) <= 1 && h1.abs_diff(h2) <= 1 && y2 > y1 + h1 && x2 == crop(1).unwrap()[0]);
+    win.add_box();
+    assert!(crop(7).unwrap()[0] < x2 && crop(7).unwrap()[1].abs_diff(y1) <= 1, "the second strip");
+    assert!((1..=7).all(|i| preview(i) == preview(1)));
+    assert_eq!((label(), win.frames_to_scan().len()), ("Scan 7 Frames".into(), 7));
+    let header = find(win.upcast_ref::<gtk::Widget>(), &|_: &adw::HeaderBar| true).unwrap();
+    let scale = gtk::Settings::default().map(|s| f64::from(s.gtk_xft_dpi()) / 1024.0 / 96.0).filter(|s| *s > 0.0).unwrap_or(1.0);
+    let least = f64::from(header.measure(gtk::Orientation::Horizontal, -1).0);
+    assert!(least <= 1000.0 * scale, "{least} at text scale {scale}");
+
+    // Turning a picture leaves the holder as it is.
+    action("rotate-right");
+    assert_eq!((win.orientation_of(7).rotation, win.orientation().rotation), (0, 3));
+    // Move a box with the pointer, through the canvas's own gesture.
+    let area = imp.frame_overlay.borrow().clone().unwrap();
+    let drag = area.observe_controllers().iter::<glib::Object>().filter_map(Result::ok).find_map(|o| o.downcast::<gtk::GestureDrag>().ok()).unwrap();
+    let (iw, ih) = win.canvas_image_size().unwrap();
+    let (cx, cy, cw, ch) = crate::canvas_geom::content_rect(area.width() as f64, area.height() as f64, iw, ih);
+    let before = crop(2).unwrap();
+    let r = win.orientation().rect_from_source(crate::canvas_geom::crop_to_rect(before, 810, 2790).unwrap());
+    let (x, y) = (cx + (r[0] + r[2]) / 2.0 * cw, cy + (r[1] + r[3]) / 2.0 * ch);
+    drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+    assert_eq!(win.selected(), Some(2));
+    drag.emit_by_name::<()>("drag-update", &[&0.0f64, &10.0f64]);
+    drag.emit_by_name::<()>("drag-end", &[&0.0f64, &10.0f64]);
+    assert!(crop(2).unwrap()[0] < before[0] && crop(2).unwrap()[1].abs_diff(before[1]) <= 1);
+    assert_eq!(win.all_frame_indices().len(), 7);
+    wait_for(|| !imp.render_busy.get());
+    snapshot(win, "holder");
+    let size = imp.scan_size_row.borrow().as_ref().unwrap().subtitle().unwrap();
+    assert!(size.starts_with("30") && size.contains(" × 45"), "{size}");
+
+    // Matching takes the strip, not the other film.
+    win.select_frame(2);
+    find(&imp.strip_row.borrow().clone().unwrap(), &|_: &gtk::Button| true).unwrap().emit_clicked();
+    idle();
+    assert_eq!(win.selected_indices(), [1, 2, 3, 4, 5, 6]);
+    let base = |i: u32| imp.roll.borrow().as_ref().unwrap().frame(i).unwrap().overrides.film_base;
+    assert!(base(1).is_some() && base(1) == base(6) && base(7).is_none());
+
+    // Take one away again, then preview the same holder once more: the boxes stay.
+    win.remove_box(6);
+    assert_eq!(win.all_frame_indices(), [1, 2, 3, 4, 5, 7]);
+    for i in [3, 4, 5] {
+        win.remove_box(i);
+    }
+    let (first, kept) = (preview(1), crop(7));
+    let file = win.raw_file(&first).unwrap();
+    win.start_preview();
+    feed_holder(win);
+    win.handle_scan_event(ScanEvent::ScanDone);
+    idle();
+    assert_eq!(win.all_frame_indices(), [1, 2, 7]);
+    assert!(preview(1) != first && preview(1) == preview(7) && crop(7) == kept && !file.exists());
+
+    // Scan them all; the holder stays on screen and the selection goes along.
+    win.select_frame(1);
+    imp.scan_btn.borrow().as_ref().unwrap().emit_by_name::<()>("clicked", &[]);
+    if !imp.busy.get() {
+        action("scan-all");
+    }
+    for (n, i) in [1, 2, 7].into_iter().enumerate() {
+        assert_eq!((imp.scan_target.get(), win.selected()), (Some(i), Some(i)));
+        assert!(win.holder_view());
+        feed_image(win, 40 + i as u8);
+        if n == 1 {
+            wait_for(|| !imp.render_busy.get());
+    snapshot(win, "holder-scanning");
+        }
+        win.handle_scan_event(ScanEvent::ScanDone);
+        wait_for(|| imp.scan_target.get() != Some(i));
+    }
+    idle();
+    // The last one opens, and the way back shows the holder with all of them done.
+    wait_for(|| win.has_image() && !imp.preview_ready.get());
+    assert!(!win.holder_view() && win.frames_to_scan().is_empty());
+    win.back_to_holder();
+    wait_for(|| win.holder_view() && win.has_image());
+    wait_for(|| !imp.render_busy.get());
+    snapshot(win, "holder-done");
+    // A click on a scanned box opens that scan.
+    let r = win.orientation().rect_from_source(crate::canvas_geom::crop_to_rect(crop(1).unwrap(), 810, 2790).unwrap());
+    win.holder_press((r[0] + 0.03) * 1000.0, (r[1] + 0.1) * 290.0, content);
+    win.holder_release(None, false);
+    wait_for(|| win.selected() == Some(1) && !imp.preview_ready.get() && win.has_image());
+
+    // The next holder goes on in the same roll, and what is left on it is never scanned as this one.
+    win.next_holder();
+    assert_eq!(imp.scan_target.get(), Some(8));
+    feed_holder(win);
+    win.handle_scan_event(ScanEvent::ScanDone);
+    idle();
+    draw([0.022, 0.06, 0.174, 0.41]);
+    assert_eq!((win.all_frame_indices(), win.frames_to_scan()), (vec![1, 2, 7, 8], vec![8]));
+    let dialog = show_dialog(win, "next-holder").downcast::<adw::MessageDialog>().unwrap();
+    dialog.response("next");
+    assert_eq!(imp.scan_target.get(), Some(9));
+    feed_holder(win);
+    win.handle_scan_event(ScanEvent::ScanDone);
+    idle();
+    win.select_frame(8);
+    wait_for(|| win.has_image());
+    assert!(win.frames_to_scan().is_empty());
+    action("scan-selected");
+    assert!(!imp.busy.get(), "its film is no longer in the scanner");
+}
+
 /// The side panels must not take the window's own buttons away.
 fn check_window_buttons(win: &Window) {
     let split = win.imp().inner_split.borrow().clone().unwrap();
@@ -559,10 +756,10 @@ fn check_window_buttons(win: &Window) {
     }
     // Everything in the header fits the narrowest window that shows all of it.
     let header = find(win.upcast_ref::<gtk::Widget>(), &|_: &adw::HeaderBar| true).unwrap();
-    let scale = gtk::Settings::default().map_or(1.0, |s| f64::from(s.gtk_xft_dpi()) / 1024.0 / 96.0);
+    let scale = gtk::Settings::default().map(|s| f64::from(s.gtk_xft_dpi()) / 1024.0 / 96.0).filter(|s| *s > 0.0).unwrap_or(1.0);
     let least = f64::from(header.measure(gtk::Orientation::Horizontal, -1).0);
     eprintln!("header: at least {least} px at text scale {scale:.2}");
-    assert!(least <= 920.0 * scale);
+    assert!(least <= 1000.0 * scale);
     split.set_show_sidebar(true);
     snapshot(win, "inspector-open");
     split.set_show_sidebar(was_visible);
