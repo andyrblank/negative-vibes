@@ -2509,12 +2509,7 @@ impl Window {
                         ScanUiState::Ready { device_name } => Some(device_name.clone()),
                         _ => None,
                     };
-                    let selected = caps
-                        .iter()
-                        .position(|c| Some(&c.device_name) == current.as_ref())
-                        .or_else(|| caps.iter().position(|c| c.model.to_ascii_lowercase().contains("opticfilm")))
-                        .or_else(|| caps.iter().position(|c| c.has_film_source))
-                        .unwrap_or_default();
+                    let selected = scan_settings::preferred_scanner(&caps, current.as_deref(), self.imp().prefs.borrow().scanner.as_deref());
                     self.use_scanner(&caps[selected]);
                     if choose && (!portal || caps.len() > 1) {
                         self.scanner_dialog(caps, selected);

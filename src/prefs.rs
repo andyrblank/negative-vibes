@@ -76,6 +76,8 @@ pub struct Prefs {
     /// How far the infrared, and separate passes, may be out of line (pixels).
     pub ir_align_limit: u32,
     pub pass_align_limit: u32,
+    /// The scanner last chosen, by maker and model: its device name changes with the USB port.
+    pub scanner: Option<String>,
     /// A scanner (IT8) profile new rolls start with.
     pub scanner_profile: Option<String>,
     /// A Google OAuth client to sign in with, instead of the one built into this copy.
@@ -114,6 +116,7 @@ impl Default for Prefs {
             long_exposure: None,
             ir_align_limit: 20,
             pass_align_limit: 20,
+            scanner: None,
             scanner_profile: None,
             immich_server: String::new(),
             google_client_id: String::new(),

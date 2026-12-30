@@ -50,6 +50,22 @@ pub fn scan_size(window_mm: [f64; 2], area: Option<[f64; 4]>, dpi: u32) -> (u32,
     (w, h, w as u64 * h as u64 * 3 * 2)
 }
 
+fn scanner_title(d: &nv_device::DeviceCapabilities) -> String {
+    format!("{} {}", d.vendor, d.model).trim().to_owned()
+}
+
+/// Which of `devices` to start with: the one in use, the one last chosen, then the likeliest
+/// film scanner.
+pub(super) fn preferred_scanner(devices: &[nv_device::DeviceCapabilities], current: Option<&str>, remembered: Option<&str>) -> usize {
+    devices
+        .iter()
+        .position(|d| Some(d.device_name.as_str()) == current)
+        .or_else(|| devices.iter().position(|d| remembered.is_some_and(|name| scanner_title(d) == name)))
+        .or_else(|| devices.iter().position(|d| d.model.to_ascii_lowercase().contains("opticfilm")))
+        .or_else(|| devices.iter().position(|d| d.has_film_source))
+        .unwrap_or_default()
+}
+
 impl Window {
     pub(super) fn use_scanner(&self, first: &nv_device::DeviceCapabilities) {
         *self.imp().device_resolutions.borrow_mut() = first.resolutions.clone();
@@ -140,6 +156,7 @@ impl Window {
             let Some(win) = weak.upgrade().filter(|w| !w.imp().busy.get()) else { return };
             let Some(scanner) = devices.get(picker.selected() as usize) else { return };
             win.use_scanner(scanner);
+            win.remember(|p| p.scanner = Some(scanner_title(scanner)));
             if recommended.is_active()
                 && let Some(dpi) = scanner.recommended_dpi
             {

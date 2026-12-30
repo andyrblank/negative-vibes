@@ -581,7 +581,8 @@ fn check_scanner_picker(win: &Window) {
     };
     let other = DeviceCapabilities { device_name: "test:1".into(), vendor: "Test".into(), model: "Other".into(), ..plustek.clone() };
     win.imp().choose_requested.set(true);
-    win.handle_scan_event(ScanEvent::DeviceList(vec![other, plustek]));
+    let devices = vec![other, plustek];
+    win.handle_scan_event(ScanEvent::DeviceList(devices.clone()));
     assert_eq!(*win.imp().scanner_name.borrow(), "Plustek OpticFilm 8200i");
     let dialog = gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<adw::MessageDialog>().ok()).find(|w| w.is_visible()).unwrap();
     assert_eq!(find(&dialog, &|_: &gtk::DropDown| true).unwrap().selected(), 1);
@@ -592,6 +593,14 @@ fn check_scanner_picker(win: &Window) {
     assert_eq!(win.preview_dpi(), 900);
     assert!(win.imp().manual_advance.get() && win.imp().device_ir.get());
     check_remembered_settings(win);
+
+    // The choice outlives the program, and the port the scanner was on.
+    use super::scan_settings::preferred_scanner;
+    assert_eq!(crate::prefs::Prefs::load().scanner.as_deref(), Some("Plustek OpticFilm 8200i"));
+    assert_eq!(preferred_scanner(&devices, None, None), 1);
+    assert_eq!(preferred_scanner(&devices, None, Some("Test Other")), 0);
+    assert_eq!(preferred_scanner(&devices, None, Some("Not connected")), 1);
+    assert_eq!(preferred_scanner(&devices, Some("genesys:libusb:001:002"), Some("Test Other")), 1);
 }
 
 /// What was last chosen in the window is what the next start begins with.
