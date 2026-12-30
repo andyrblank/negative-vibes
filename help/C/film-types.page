@@ -22,6 +22,6 @@
     <p>The film base is the colour of unexposed film. It is found automatically from the edges of the frame. If the edges are not clear, choose the <gui>Base</gui> tool in the bottom bar and click on unexposed film, such as the rebate between the frames.</p>
   </section>
   <section id="roll"><title>One look for the whole roll</title>
-    <p><gui>Roll Analysis</gui> measures all the frames of a roll together and makes them start from the same conversion, which is what makes a roll consistent. Press <gui>Analyse</gui> once the frames are scanned, and <gui>Reset</gui> to forget it.</p>
+    <p><gui>Roll Analysis</gui> measures all the frames of a roll together and makes them start from the same conversion, which is what makes a roll consistent. Press <gui>Analyse</gui> once the frames are scanned, and <gui>Reset</gui> to forget it. If the film holder has strips from different rolls, select the frames of one strip first: only the selected frames are then measured and changed.</p>
   </section>
 </page>

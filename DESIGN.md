@@ -590,9 +590,11 @@ of F§4.2 and NegPy's density approach of F§19.4):
    with **Exposure** as a shift along log exposure and a contrast slope.
 7. **B&W negatives:** a single density channel from the weights of the chosen colour-to-grey
    preset, no mask. Chromogenic B&W (XP2, BW400CN) takes the colour path, then converts to grey.
-8. **Roll analysis.** **Analyse Roll** measures each frame inside its own rectangle and fixes the
-   roll's median film base, density range and colour axis as roll-wide values, so every frame
-   starts from the same conversion.
+8. **Roll analysis.** **Analyse** measures each negative inside its own rectangle and fixes the
+   median film base, density range and colour axis as roll-wide values, so every frame starts
+   from the same conversion. With several frames selected it measures and changes only those: a
+   flatbed's holder can carry strips from different rolls. The film base of a frame on a shared
+   preview is read inside its rectangle, without the bare lamp beside the film.
 
 **Film profiles** (`nv-film`) are an open JSON format (id, vendor, name, ISO, kind, base,
 gamma, maximum density, crosstalk, curve, and `measured_on`). Built in: Generic colour negative,

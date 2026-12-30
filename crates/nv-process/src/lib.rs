@@ -259,6 +259,48 @@ const BASE_PICTURE_TOLERANCE: f32 = 0.001;
 /// is the correction applied here. On a normally framed scan the picture stays
 /// below the border estimate and nothing changes.
 pub fn estimate_film_base_proxy(proxy: &Proxy) -> [f32; 3] {
+    film_base_where(proxy, |_| true)
+}
+
+/// At least this much of the lamp's light in every channel: no film in the way.
+const BARE_LIGHT: f32 = 0.9;
+
+/// The film base of one frame on a preview that shows more than that frame, where `region` is
+/// its rectangle in fractions. Without one this is [`estimate_film_base_proxy`].
+///
+/// A flatbed's preview shows the lamp itself beside the film, and nothing is brighter: measured
+/// over the whole preview, that is taken for the base. So look at the frame alone, as its scan
+/// will, and leave out any bare light a loosely drawn rectangle still holds, with the pixels
+/// next to it, which are part film and part light.
+pub fn estimate_film_base_in(proxy: &Proxy, region: Option<[f32; 4]>) -> [f32; 3] {
+    let Some([x0, y0, x1, y1]) = region else { return estimate_film_base_proxy(proxy) };
+    let (w, h) = (proxy.width, proxy.height);
+    let at = |f: f32, n: usize| ((f.clamp(0.0, 1.0) * n as f32).round() as usize).min(n);
+    let (x0, x1, y0, y1) = (at(x0, w), at(x1, w), at(y0, h), at(y1, h));
+    if x1 < x0 + 8 || y1 < y0 + 8 {
+        return estimate_film_base_proxy(proxy);
+    }
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut pixels = Vec::with_capacity(cw * ch * 3);
+    for y in y0..y1 {
+        pixels.extend_from_slice(&proxy.pixels[(y * w + x0) * 3..(y * w + x1) * 3]);
+    }
+    let frame = Proxy::new(cw, ch, proxy.factor, pixels);
+    let bare: Vec<bool> = frame.pixels.chunks_exact(3).map(|p| p.iter().all(|v| *v >= BARE_LIGHT)).collect();
+    let film: Vec<bool> = (0..cw * ch)
+        .map(|i| {
+            let (x, y) = (i % cw, i / cw);
+            !(y.saturating_sub(2)..(y + 3).min(ch)).any(|y| (x.saturating_sub(2)..(x + 3).min(cw)).any(|x| bare[y * cw + x]))
+        })
+        .collect();
+    // Hardly any film in it: a rectangle drawn on nothing, or a scan with its white at the base.
+    if film.iter().filter(|f| **f).count() < cw * ch / 10 {
+        return estimate_film_base_proxy(&frame);
+    }
+    film_base_where(&frame, |i| film[i])
+}
+
+fn film_base_where(proxy: &Proxy, film: impl Fn(usize) -> bool) -> [f32; 3] {
     let (w, h) = (proxy.width, proxy.height);
     if w == 0 || h == 0 {
         return [0.6, 0.3, 0.18];
@@ -272,6 +314,9 @@ pub fn estimate_film_base_proxy(proxy: &Proxy) -> [f32; 3] {
 
     for y in 0..h {
         for x in 0..w {
+            if !film(y * w + x) {
+                continue;
+            }
             let off = (y * w + x) * 3;
             let edge = x < border_w || x >= w.saturating_sub(border_w) || y < border_h || y >= h.saturating_sub(border_h);
             let into = if edge { &mut border } else { &mut picture };
@@ -283,9 +328,15 @@ pub fn estimate_film_base_proxy(proxy: &Proxy) -> [f32; 3] {
 
     let mut base = [0.0f32; 3];
     for c in 0..3 {
-        let from_border = percentile_98(&mut border[c]);
-        let reached = percentile(&mut picture[c], 1.0 - BASE_PICTURE_TOLERANCE);
-        base[c] = from_border.max(reached);
+        // Either can be empty when only part of the image is film.
+        let mut most = 0.0f32;
+        if !border[c].is_empty() {
+            most = percentile_98(&mut border[c]);
+        }
+        if !picture[c].is_empty() {
+            most = most.max(percentile(&mut picture[c], 1.0 - BASE_PICTURE_TOLERANCE));
+        }
+        base[c] = if most > 0.0 { most } else { 1.0 };
     }
     base
 }

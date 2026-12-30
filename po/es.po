@@ -782,8 +782,8 @@ msgstr "Ajustar a la ventana (Ctrl+0)"
 msgid "Fit to window"
 msgstr "Ajustar a la ventana"
 
-msgid "Fix the film base, density range and colour axis from the whole roll, so every frame is converted alike"
-msgstr "Usa la base, el rango de densidad y el eje de color del carrete para lograr una conversión uniforme"
+msgid "Convert frames of the same film alike. Measures the selected frames, or the whole roll when one is selected."
+msgstr "Convierte igual los fotogramas de la misma película. Mide los fotogramas seleccionados, o todo el carrete si solo hay uno."
 
 msgid "Flip Horizontally"
 msgstr "Voltear horizontalmente"
@@ -1295,8 +1295,8 @@ msgstr "Sin vista previa"
 msgid "No previewed frames left to scan"
 msgstr "No quedan fotogramas con vista previa por escanear"
 
-msgid "No previewed frames to analyse"
-msgstr "No hay vistas previas para analizar"
+msgid "No previewed negatives to analyse"
+msgstr "No hay negativos previsualizados que analizar"
 
 msgid "No scanner is ready"
 msgstr "No hay ningún escáner listo"
@@ -2410,3 +2410,9 @@ msgstr "Se alinearán y combinarán {} escaneos por fotograma"
 
 msgid "~/Pictures/Scans/&lt;roll&gt; (default)"
 msgstr "~/Pictures/Scans/&lt;carrete&gt; (predeterminada)"
+
+msgid "{} selected frames matched"
+msgstr "{} fotogramas seleccionados igualados"
+
+msgid "Previews have no infrared. The final scan will capture it."
+msgstr "Las vistas previas no tienen infrarrojo. El escaneo final lo capturará."

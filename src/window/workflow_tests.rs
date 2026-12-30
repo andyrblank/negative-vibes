@@ -184,6 +184,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
             }
         }
     }
+    check_matching_selected_frames(&win);
     check_shared_raw(&win);
     check_window_buttons(&win);
     check_scanner_picker(&win);
@@ -494,6 +495,31 @@ fn check_immich_queue(win: &Window) {
     assert_eq!(win.frame_metadata(3, &win.export_settings()).0.coordinates(), Some([41.98, 2.82]));
     imp.immich_client.take();
     imp.immich_album.take();
+}
+
+/// Strips from different rolls can share a holder: matching some frames leaves the rest alone.
+fn check_matching_selected_frames(win: &Window) {
+    let base = |idx: u32| win.effective_params(idx).conversion.film_base;
+    let all = win.all_frame_indices();
+    assert_eq!(all.len(), 3);
+    let (selection, focus) = (win.selected_indices(), win.selected());
+    let before = [base(1), base(2), base(3)];
+    let matched = nv_process::Settings { film_base: Some([0.4, 0.3, 0.2]), ..Default::default() };
+
+    win.set_selection(vec![1, 2], Some(1));
+    let targets = win.analysis_targets();
+    assert_eq!(targets, Some(vec![1, 2]));
+    win.set_analysis(targets.as_deref(), Some(matched));
+    assert_eq!([base(1), base(2), base(3)], [Some([0.4, 0.3, 0.2]), Some([0.4, 0.3, 0.2]), before[2]]);
+    win.reset_analysis();
+    assert_eq!([base(1), base(2), base(3)], before);
+
+    // One frame, or all of them, is the whole roll.
+    win.set_selection(vec![1], Some(1));
+    assert_eq!(win.analysis_targets(), None);
+    win.set_selection(all, Some(1));
+    assert_eq!(win.analysis_targets(), None);
+    win.set_selection(selection, focus);
 }
 
 /// The side panels must not take the window's own buttons away.

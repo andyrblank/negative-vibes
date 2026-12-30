@@ -37,7 +37,7 @@ impl Window {
 
     /// The frame's rectangle on the image on screen, as fractions, when that
     /// image is a preview that holds it.
-    fn frame_region(&self, idx: u32) -> Option<[f32; 4]> {
+    pub(super) fn frame_region(&self, idx: u32) -> Option<[f32; 4]> {
         if !self.imp().preview_ready.get() {
             return None;
         }
@@ -72,7 +72,7 @@ impl Window {
         if (known.is_none() || params.conversion.film_base.is_none())
             && let Some(proxy) = imp.proxy.borrow().as_ref()
         {
-            params.conversion.film_base = Some(nv_process::estimate_film_base_proxy(proxy));
+            params.conversion.film_base = Some(nv_process::estimate_film_base_in(proxy, params.conversion.region));
         }
 
         // Undo history is per frame: put the old one away, take this one's.
@@ -156,7 +156,12 @@ impl Window {
             _ => false,
         };
         if changed {
-            self.refresh_canvas();
+            // A base of its own is read off the frame's rectangle, so it moves with it.
+            if self.effective_params(idx).conversion.film_base.is_none() {
+                self.load_params_for(Some(idx));
+            } else {
+                self.refresh_canvas();
+            }
         }
     }
 
@@ -214,12 +219,19 @@ impl Window {
 
     // ── Roll analysis ─────────────────────────────────────────────────────────
 
-    /// Measure every frame and fix the median as the roll's conversion.
+    /// The frames an analysis is for: several selected ones, or (`None`) the whole roll.
+    /// One holder can carry strips from different rolls, which must not be mixed.
+    pub(super) fn analysis_targets(&self) -> Option<Vec<u32>> {
+        Some(self.selected_indices()).filter(|s| s.len() > 1 && s.len() < self.all_frame_indices().len())
+    }
+
+    /// Measure the negatives selected, or the whole roll, and fix the median as their conversion.
     pub(super) fn analyse_roll(&self) {
         let imp = self.imp();
         if imp.busy.get() || imp.analysing.get() {
             return;
         }
+        let targets = self.analysis_targets();
         let jobs: Vec<(u32, std::path::PathBuf, bool, Option<[u32; 4]>, ProcessParams)> = {
             let roll = imp.roll.borrow();
             let Some(roll) = roll.as_ref() else {
@@ -228,14 +240,18 @@ impl Window {
             };
             roll.frames
                 .iter()
+                .filter(|f| targets.as_ref().is_none_or(|t| t.contains(&f.index)))
                 .filter_map(|f| {
                     let src = self.frame_source(f.index)?;
-                    Some((f.index, src.path, src.is_preview, src.crop, self.effective_params(f.index)))
+                    let params = self.effective_params(f.index);
+                    // A slide has no film base to share.
+                    let negative = !params.image_type.is_positive();
+                    negative.then_some((f.index, src.path, src.is_preview, src.crop, params))
                 })
                 .collect()
         };
         if jobs.is_empty() {
-            self.show_toast(tr("No previewed frames to analyse"));
+            self.show_toast(tr("No previewed negatives to analyse"));
             return;
         }
 
@@ -268,14 +284,35 @@ impl Window {
                 win.show_toast(tr("Could not analyse the roll"));
                 return;
             };
-            win.set_roll_analysis(Some(roll_wide.settings()));
-            win.show_toast(&tr_format!("Roll analysed from {} frames", results.len()));
+            win.set_analysis(targets.as_deref(), Some(roll_wide.settings()));
+            win.show_toast(&if targets.is_some() {
+                tr_format!("{} selected frames matched", results.len())
+            } else {
+                tr_format!("Roll analysed from {} frames", results.len())
+            });
         });
     }
 
-    /// Set (or, with `None`, clear) the roll-wide conversion that analysis fixes.
-    pub(super) fn set_roll_analysis(&self, fixed: Option<Settings>) {
-        if let Some(roll) = self.imp().roll.borrow_mut().as_mut() {
+    /// Forget the analysis of the frames selected, or of the whole roll.
+    pub(super) fn reset_analysis(&self) {
+        self.set_analysis(self.analysis_targets().as_deref(), None);
+    }
+
+    /// Set (or, with `None`, clear) the conversion that analysis fixes: for `targets` alone,
+    /// or for the whole roll.
+    pub(super) fn set_analysis(&self, targets: Option<&[u32]>, fixed: Option<Settings>) {
+        if let Some(targets) = targets {
+            self.remember_group();
+            if let Some(roll) = self.imp().roll.borrow_mut().as_mut() {
+                for idx in targets {
+                    let Some(f) = roll.frame_mut(*idx) else { continue };
+                    f.overrides.clear(&analysis_fields());
+                    if let Some(s) = &fixed {
+                        f.overrides.merge(s);
+                    }
+                }
+            }
+        } else if let Some(roll) = self.imp().roll.borrow_mut().as_mut() {
             match &fixed {
                 Some(s) => roll.settings.process.merge(s),
                 None => roll.settings.process.clear(&analysis_fields()),
@@ -289,6 +326,7 @@ impl Window {
         if sel.is_some() && self.imp().proxy.borrow().is_some() {
             self.load_params_for(sel);
         }
+        self.spawn_thumbnails(targets.map_or_else(|| self.all_frame_indices(), <[u32]>::to_vec));
         self.schedule_autosave();
     }
 }

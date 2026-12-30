@@ -924,8 +924,8 @@ impl Window {
 }
 
 /// The frame as a positive, longest side at most twice `THUMB_SIDE`: the picture rendered
-/// through the frame's own film settings. The film base is read off the whole image, so a
-/// frame cut from a preview of several still finds the rebate.
+/// through the frame's own film settings. The film base is read off the frame's own part
+/// of a preview, which may show several frames and the lamp beside them.
 fn positive_thumbnail(src: &Source, mut params: nv_process::ProcessParams) -> Option<(u32, u32, Vec<u8>)> {
     // Dust repair is not worth its time at this size.
     params.dust.mode = nv_process::DustMode::Off;
@@ -944,7 +944,10 @@ fn positive_thumbnail(src: &Source, mut params: nv_process::ProcessParams) -> Op
         (RawReader::proxy(&src.path, 1 << 18).ok()?.0, None)
     };
     if params.conversion.film_base.is_none() {
-        params.conversion.film_base = Some(nv_process::estimate_film_base_proxy(&whole));
+        params.conversion.film_base = Some(match &region {
+            Some(frame) => nv_process::estimate_film_base_in(frame, Some([0.0, 0.0, 1.0, 1.0])),
+            None => nv_process::estimate_film_base_proxy(&whole),
+        });
     }
     let picture = region.unwrap_or(whole);
     if picture.width == 0 || picture.height == 0 {

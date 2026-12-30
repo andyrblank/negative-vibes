@@ -87,7 +87,7 @@ impl Window {
             let (w, h) = (proxy.width, proxy.height);
             let r = params.conversion.region.unwrap_or([0.0, 0.0, 1.0, 1.0]);
             let rect = [(r[0] as f64 * w as f64) as usize, (r[1] as f64 * h as f64) as usize, (r[2] as f64 * w as f64) as usize, (r[3] as f64 * h as f64) as usize];
-            let base = params.conversion.film_base.unwrap_or_else(|| nv_process::estimate_film_base_proxy(&proxy));
+            let base = params.conversion.film_base.unwrap_or_else(|| nv_process::estimate_film_base_in(&proxy, params.conversion.region));
             let measured = builder::Measurement { base, steps: builder::measure_wedge(&proxy.pixels, w, h, rect, steps.value() as usize) };
             let info = builder::Info {
                 vendor: vendor.text().to_string(),

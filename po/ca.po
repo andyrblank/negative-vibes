@@ -782,8 +782,8 @@ msgstr "Ajusta a la finestra (Ctrl+0)"
 msgid "Fit to window"
 msgstr "Ajusta a la finestra"
 
-msgid "Fix the film base, density range and colour axis from the whole roll, so every frame is converted alike"
-msgstr "Fes servir la base, el rang de densitat i l’eix de color del rodet per obtenir una conversió uniforme"
+msgid "Convert frames of the same film alike. Measures the selected frames, or the whole roll when one is selected."
+msgstr "Converteix igual els fotogrames de la mateixa pel·lícula. Mesura els fotogrames seleccionats, o tot el rodet si només n'hi ha un."
 
 msgid "Flip Horizontally"
 msgstr "Capgira horitzontalment"
@@ -1295,8 +1295,8 @@ msgstr "Sense vista prèvia"
 msgid "No previewed frames left to scan"
 msgstr "No queden fotogrames amb vista prèvia per escanejar"
 
-msgid "No previewed frames to analyse"
-msgstr "No hi ha vistes prèvies per analitzar"
+msgid "No previewed negatives to analyse"
+msgstr "No hi ha negatius previsualitzats per analitzar"
 
 msgid "No scanner is ready"
 msgstr "No hi ha cap escàner a punt"
@@ -2410,3 +2410,9 @@ msgstr "S’alinearan i combinaran {} escaneigs per fotograma"
 
 msgid "~/Pictures/Scans/&lt;roll&gt; (default)"
 msgstr "~/Pictures/Scans/&lt;rodet&gt; (predeterminada)"
+
+msgid "{} selected frames matched"
+msgstr "{} fotogrames seleccionats igualats"
+
+msgid "Previews have no infrared. The final scan will capture it."
+msgstr "Les previsualitzacions no tenen infraroig. L'escaneig final el capturarà."

@@ -4,7 +4,7 @@
 //! neighbours then looks brighter or darker, instead of being stretched to
 //! look like them.
 
-use crate::{Proxy, conversion, estimate_film_base_proxy, params::ProcessParams, settings::Settings};
+use crate::{Proxy, conversion, estimate_film_base_in, params::ProcessParams, settings::Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameAnalysis {
@@ -13,15 +13,14 @@ pub struct FrameAnalysis {
     pub cast_fit: [[f32; 2]; 3],
 }
 
-/// Measure one frame. `proxy` is the whole preview or scan, whose border
-/// holds the rebate; `region` is the frame's rectangle within it, if the
+/// Measure one frame. `proxy` is the whole preview or scan; `region` is the frame's rectangle within it, if the
 /// image holds more than one frame. `params` supply the profile and the
 /// cast strength; its roll-wide values are ignored.
 pub fn analyse_frame(proxy: &Proxy, region: Option<[f32; 4]>, params: &ProcessParams) -> Option<FrameAnalysis> {
     if proxy.is_empty() {
         return None;
     }
-    let film_base = estimate_film_base_proxy(proxy);
+    let film_base = estimate_film_base_in(proxy, region);
     let mut p = params.clone();
     p.conversion.film_base = Some(film_base);
     p.conversion.region = region;
@@ -71,7 +70,7 @@ pub fn analysis_fields() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{default_params_for, render};
+    use crate::{default_params_for, estimate_film_base_proxy, render};
     use nv_film::builtin_profiles;
 
     /// A synthetic negative frame: a ramp of green density from `lo` to `hi`
@@ -129,6 +128,32 @@ mod tests {
         roll.settings().apply_to(&mut p);
         let fixed = brightest(&render(&thin, &p));
         assert!(own > fixed + 25, "per-frame range {own} vs roll range {fixed}");
+    }
+
+    /// A flatbed's preview: two strips of different film, with the bare lamp around them.
+    #[test]
+    fn the_lamp_beside_the_film_is_not_the_film_base() {
+        let p = default_params_for(&builtin_profiles()[0]);
+        let (f, (w, h)) = (frame(0.2, 1.4), (300usize, 320usize));
+        let mut pixels = vec![1.0f32; w * h * 3];
+        for (top, tint) in [(20, 1.0), (180, 0.6)] {
+            for y in 0..f.height {
+                for i in 0..f.width * 3 {
+                    pixels[((top + y) * w + 30) * 3 + i] = f.pixels[y * f.width * 3 + i] * tint;
+                }
+            }
+        }
+        let holder = Proxy::new(w, h, 1, pixels);
+        assert!(estimate_film_base_proxy(&holder)[1] > 0.9, "the lamp is the brightest thing on it");
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Some([x0 / 300.0, y0 / 320.0, x1 / 300.0, y1 / 320.0]);
+        for (what, region, green) in [
+            ("tight", rect(30.0, 20.0, 270.0, 140.0), 0.3),
+            ("loose, with lamp on every side", rect(22.0, 12.0, 278.0, 148.0), 0.3),
+            ("the other film", rect(30.0, 180.0, 270.0, 300.0), 0.18),
+        ] {
+            let base = analyse_frame(&holder, region, &p).unwrap().film_base;
+            assert!((base[1] - green).abs() < 0.02 && (base[0] / base[1] - 1.9).abs() < 0.2, "{what}: {base:?}");
+        }
     }
 
     #[test]

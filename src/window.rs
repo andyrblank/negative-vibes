@@ -1107,7 +1107,7 @@ impl Window {
 
         let roll_group = adw::PreferencesGroup::builder()
             .title(tr("Roll"))
-            .description(tr("Fix the film base, density range and colour axis from the whole roll, so every frame is converted alike"))
+            .description(tr("Convert frames of the same film alike. Measures the selected frames, or the whole roll when one is selected."))
             .build();
         let analyse_row = adw::ActionRow::builder().title(tr("Roll Analysis")).build();
         let analyse_btn = gtk::Button::builder().label(tr("Analyse")).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
@@ -1124,7 +1124,7 @@ impl Window {
         let weak = self.downgrade();
         analyse_reset.connect_clicked(move |_| {
             if let Some(win) = weak.upgrade() {
-                win.set_roll_analysis(None);
+                win.reset_analysis();
             }
         });
 

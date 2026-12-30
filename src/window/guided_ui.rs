@@ -493,7 +493,7 @@ impl Window {
             let mut params = self.effective_params(sel);
             look.settings().apply_to(&mut params);
             if params.conversion.film_base.is_none() {
-                params.conversion.film_base = Some(nv_process::estimate_film_base_proxy(&proxy));
+                params.conversion.film_base = Some(nv_process::estimate_film_base_in(&proxy, self.frame_region(sel)));
             }
             let rgb = nv_process::render(&small, &params);
             let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
