@@ -1,4 +1,14 @@
-# Negative Vibes
+# Negative Vibes for flatbeds
+
+> This is a personal fork of [cschalle/negative-vibes](https://github.com/cschalle/negative-vibes)
+> for scanning film on Linux with an **Epson Perfection V500 Photo**, infrared dust removal
+> included. It is not the official project, so please do not report problems with this version there.
+> The program itself is the work of its original author and contributors.
+
+![A flatbed's film holder with a numbered box around each of ten negatives, and a button that says Scan 10 Frames](screenshots/flatbed-boxes.png)
+
+*Two strips of film in one preview, with a box around every negative. The pictures in this and the
+next three screenshots are drawings made for this page, not scans.*
 
 A GNOME application for scanning colour and black-and-white negatives and slides on
 any film-capable scanner that [SANE](http://www.sane-project.org/) supports.
@@ -6,6 +16,86 @@ any film-capable scanner that [SANE](http://www.sane-project.org/) supports.
 The scan is kept exactly as the scanner delivered it (16-bit, linear, with the infrared
 plane when the scanner has one). Everything else is a stack of settings applied on top, so
 you can change your mind about the look at any time and export again.
+
+## What this version adds
+
+- **A flatbed workflow.** One preview shows the whole holder. Draw a box around every negative and
+  scan them all with one button.
+- **Infrared on the V500**, through a [new SANE driver](https://gitlab.com/andyrblank/backends/-/tree/epson_v500).
+  Color and infrared are scanned one after the other, and the infrared only once per frame, also
+  with several samples or multi-exposure.
+- **Scan and Edit tabs**, so it is clear which settings need a new scan and which never do.
+- **Resolution and scanner in the header**, and the last scan settings and scanner are remembered.
+- **Fixes:** the window buttons stay when the inspector is open; the film base is measured inside
+  the frame; Analyse Roll matches only the selected frames; the Plustek's lens blur is no longer
+  "corrected" in scans from other scanners.
+
+It is built on [pull request 5](https://github.com/cschalle/negative-vibes/pull/5) by Borja Balsera
+(editing several frames while scanning, roll metadata, Immich), which is still open in the original
+project.
+
+## Scanning on a flatbed
+
+1. **Choose the film type and press Preview.** The whole holder appears, lying on its side.
+
+   ![The empty start page with the film types and a Preview button, and the Scan tab on the right](screenshots/start-v500.png)
+
+2. **Draw a box around the first negative**, then press **Add Box** for each of the others: it gets
+   the same size, next to the last one, and goes on to the second strip. Drag a box to move or
+   resize it, right-click to remove it. **Use for All** on the Scan tab gives every box the same size.
+3. **Press Scan N Frames.** The boxes are scanned one by one. Finished ones get a check mark, and you
+   can edit them while the rest are scanned.
+
+   ![The holder during a scan: four boxes with a green check mark, the fifth being scanned, the others dimmed](screenshots/flatbed-scanning.png)
+
+4. **Click a finished box to open its scan.** The Edit tab changes how it looks and never needs a new
+   scan. **Back to Holder** returns to the boxes.
+
+   ![A finished scan of hot-air balloons with the Edit tab open: histogram, conversion, exposure and color](screenshots/edit-tab.png)
+
+5. **Next Holder** goes on with more film in the same roll.
+
+Strips from different rolls can share a holder. **Match This Strip** (Edit tab, Conversion page) gives
+the frames of one strip the same film base and leaves the other strip alone. It only runs when you
+press it. Previewing the same holder again keeps the boxes that are not scanned yet.
+
+At the moment boxes are drawn by hand: negatives are not found automatically on a flatbed.
+
+## Setting up the V500
+
+The V500 driver is not part of SANE yet, and the original project's Flatpak contains neither the
+driver nor the changes above, so both are built from source. This has been tried with one V500, on
+Linux Mint. The scanner needs firmware 1.02 or newer.
+
+Install what is listed under [Building](#building), and for the driver also `git`, `autoconf`,
+`autoconf-archive`, `automake`, `libtool`, `gettext`, `pkg-config` and the libusb 1.0 development
+files. Use folders without spaces in their names.
+
+```sh
+# The driver. It is used from its own folder and changes nothing in the system's SANE.
+git clone -b epson_v500 https://gitlab.com/andyrblank/backends.git sane-v500
+cd sane-v500
+./autogen.sh && ./configure && make
+mkdir app-config
+echo epson_v500 > app-config/dll.conf
+cp backend/epson_v500.conf app-config/
+cd ..
+
+# The app
+git clone https://github.com/andyrblank/negative-vibes.git
+cd negative-vibes
+cargo build --release -p negative-vibes -p nv-cli
+
+# Start it with that driver
+export SANE_CONFIG_DIR="$PWD/../sane-v500/app-config" LD_LIBRARY_PATH="$PWD/../sane-v500/backend/.libs"
+target/release/nv-cli probe        # lists the scanner and what it can do
+target/release/negative-vibes
+```
+
+If `probe` finds nothing, check that no other program is using the scanner and that your user may
+open it (USB `04b8:0130`). Set `SANE_DEBUG_EPSON_V500=4` to see the driver's messages.
+
+Paper works too, from any SANE program that is started with the same two variables.
 
 ## Working with a roll
 
@@ -15,33 +105,16 @@ Select frames with Ctrl or Shift and right-click to rotate, copy adjustments, ed
 
 The interface and help are available in English, Spanish and Catalan. Change the language in Preferences and restart.
 
-![Editing two selected frames in Catalan](screenshots/seleccio-ca.png)
-
 ## Scanner support
 
-The standard Flatpak includes both the [dedicated GL128 backend](https://github.com/cschalle/OpticFilm8200i-sane) and Genesys. **Choose Scanner** lists the reported resolutions and infrared capability. On a manual holder, advance the film only when prompted.
+The original project's standard Flatpak includes both the [dedicated GL128 backend](https://github.com/cschalle/OpticFilm8200i-sane) and Genesys. **Choose Scanner** lists the reported resolutions and infrared capability. On a manual holder, advance the film only when prompted.
 
+- Epson Perfection V500 Photo (USB `04b8:0130`), with the `epson_v500` driver: 16 bit, 100 to 6400 dpi, infrared as a second image. See [Setting up the V500](#setting-up-the-v500).
 - Original Plustek OpticFilm 8200i (USB `07b3:130d`). Genesys can expose two transparency sources. When available, the app requests a separate grey infrared pass and reapplies resolution, depth and crop. A physical GL845 with SANE 1.4.0 reported 16 bits, 900/1800/3600/7200 dpi, a 36.33 × 25 mm window and separate infrared. We verified the source change with a simulator. Optical registration still needs checking with film.
 - Newer revision (USB `07b3:1825`). The existing `plustek8200i` driver delivers colour and infrared as successive frames. Where both backends claim the same USB address the dedicated backend takes precedence.
 - Other SANE devices use their advertised options and `data/devices.toml`. Software dust removal is available without an infrared channel.
 
-## Earlier screenshots
-
-![The main window on first start: film type in the header bar and as toggles, with the Scan a Roll guide docked on the right](screenshots/main_screen_on_opening.png)
-
-*First start. Film type is one click away in the header bar (and as toggles on the empty
-page), and the Scan a Roll guide sits beside the picture instead of in a window of its own.*
-
-![A scanned colour negative developed into a positive in the main window](screenshots/previewofphoto.png)
-
-*A colour negative previewed and converted to a positive, with the tools for frame, film base,
-black, grey and white points, dust protection and healing along the bottom.*
-
-![The page shown when no scanner has been allowed yet, leading with Choose Scanner](screenshots/choose-scanner.png)
-
-*With the scanner portal the application sees only the scanners you have allowed, so an empty
-list means "none chosen yet" and the page leads with Choose Scanner… Opening raw scans and rolls
-is offered below it, because neither needs a scanner.*
+## Other screenshots
 
 <p align="center">
   <img src="screenshots/calibrate-it8.png" alt="The IT8 calibration dialog after building a profile: the scan of the target, its batch code, and the result" width="48%">
@@ -62,6 +135,7 @@ naming, folder, colour space and embedded profile and metadata.*
 
 ## Features
 
+- **Flatbeds:** one preview for a whole holder, a box for every negative, all scanned with one button.
 - **Scanning:** preview, per-frame scan areas, Scan All with manual-advance prompts, Scan Raw
   Only, multi-sample and multi-exposure, infrared capture, cancel at any time. The app reads
   what the scanner can do instead of assuming a model (`data/devices.toml` adds what SANE
@@ -87,7 +161,10 @@ Help pages are in `help/` (open them with F1 in the app, or `yelp help/C`).
 
 ## Installing
 
-The easiest way is the Flatpak, built automatically from the latest code on `main`.
+**This version has no ready-made package:** follow [Setting up the V500](#setting-up-the-v500).
+
+For the Plustek scanners you can also use the original project's Flatpak, without the changes listed
+above. It is built automatically from the latest code on its `main`.
 
 ```sh
 # Once: add Flathub, where the GNOME runtime comes from
