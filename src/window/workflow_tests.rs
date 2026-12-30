@@ -533,8 +533,11 @@ fn check_inspector_halves(win: &Window) {
     let exposure = imp.exposure_row.borrow().clone().unwrap();
     assert!(edit.is_active() && !scan.is_active(), "both frames are scans");
     wait_for(|| exposure.is_mapped() && !resolution.is_mapped());
+    let film = imp.film_type_btn.borrow().clone().unwrap();
+    assert!(!film.is_visible(), "the Edit half has its own");
     scan.set_active(true);
     wait_for(|| resolution.is_mapped() && !exposure.is_mapped());
+    assert!(film.is_visible(), "infrared depends on it");
     snapshot(win, "inspector-scan");
     // The next scan leaves the choice alone; a frame still to be scanned, and then a scan, do not.
     win.inspector_follows(true);
@@ -554,6 +557,12 @@ fn check_window_buttons(win: &Window) {
         assert!(header.shows_end_title_buttons() && !header.is_ancestor(&split));
         wait_for(|| find(&header, &|w: &gtk::WindowControls| w.side() == gtk::PackType::End && w.is_mapped()).is_some());
     }
+    // Everything in the header fits the narrowest window that shows all of it.
+    let header = find(win.upcast_ref::<gtk::Widget>(), &|_: &adw::HeaderBar| true).unwrap();
+    let scale = gtk::Settings::default().map_or(1.0, |s| f64::from(s.gtk_xft_dpi()) / 1024.0 / 96.0);
+    let least = f64::from(header.measure(gtk::Orientation::Horizontal, -1).0);
+    eprintln!("header: at least {least} px at text scale {scale:.2}");
+    assert!(least <= 920.0 * scale);
     split.set_show_sidebar(true);
     snapshot(win, "inspector-open");
     split.set_show_sidebar(was_visible);
@@ -659,7 +668,15 @@ fn check_remembered_settings(win: &Window) {
     let ir = imp.ir_row.borrow().clone().unwrap();
     let (samples, _, _) = imp.passes_rows.borrow().clone().unwrap();
     let (was_ir, was_samples) = (ir.is_active(), samples.value());
+    // The header and the inspector are one setting.
+    let header = imp.header_dpi.borrow().clone().unwrap();
+    assert_eq!((header.selected(), header.model().map(|m| m.n_items())), (2, Some(4)));
+    header.set_selected(3);
+    assert_eq!((win.scan_dpi(), res.selected()), (7200, 3));
     res.set_selected(1);
+    assert_eq!(header.selected(), 1);
+    let scanner = imp.header_scanner.borrow().clone().unwrap();
+    assert!(scanner.is_visible() && find(&scanner, &|l: &gtk::Label| l.label() == "Plustek OpticFilm 8200i").is_some());
     samples.set_value(2.0);
     if ir.is_sensitive() {
         ir.set_active(!was_ir);

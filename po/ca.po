@@ -2425,3 +2425,6 @@ msgstr "L'aspecte de la imatge. Els canvis aquí mai no requereixen un nou escan
 
 msgid "Edit"
 msgstr "Edita"
+
+msgid "The scanner is working. Choose another when it has finished."
+msgstr "L'escàner està treballant. Trieu-ne un altre quan hagi acabat."

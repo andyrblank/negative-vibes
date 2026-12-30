@@ -94,9 +94,7 @@ impl Window {
         }
         self.imp().scanner_name.replace(format!("{} {}", first.vendor, first.model).trim().to_owned());
         *self.imp().scan_state.borrow_mut() = super::imp::ScanUiState::Ready { device_name: first.device_name.clone() };
-        if let Some(t) = self.imp().header_title.borrow().as_ref() {
-            t.set_subtitle(&format!("{} {}", first.vendor, first.model));
-        }
+        self.set_header_scanner(&scanner_title(first));
         self.update_scan_controls();
         self.update_dust_availability();
         self.refresh_button_watch();
@@ -281,6 +279,43 @@ impl Window {
         if r.is_empty() { FALLBACK_DPI.to_vec() } else { r }
     }
 
+    /// The roll's name, and under it the scanner's, which is the way to another scanner.
+    pub(super) fn build_header_title(&self) -> gtk::Box {
+        let title = gtk::Label::builder().label("Negative Vibes").css_classes(["title"]).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let name = gtk::Label::builder().css_classes(["caption"]).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        content.append(&name);
+        content.append(&gtk::Image::builder().icon_name("pan-down-symbolic").pixel_size(12).build());
+        let scanner = gtk::Button::builder().child(&content).css_classes(["flat", "header-scanner"]).halign(gtk::Align::Center).visible(false).tooltip_text(tr("Choose Scanner…")).build();
+        let css = gtk::CssProvider::new();
+        // A line of text high, so that the header bar stays as low as it was.
+        css.load_from_data(".header-scanner { min-height: 0; padding: 0 6px; }");
+        gtk::style_context_add_provider_for_display(&gtk::prelude::WidgetExt::display(self), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        let weak = self.downgrade();
+        scanner.connect_clicked(move |_| {
+            let Some(win) = weak.upgrade() else { return };
+            if win.imp().busy.get() {
+                win.show_toast(tr("The scanner is working. Choose another when it has finished."));
+            } else if let Some(app) = win.application() {
+                app.activate_action("select-scanner", None);
+            }
+        });
+        let both = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+        both.append(&title);
+        both.append(&scanner);
+        *self.imp().header_title.borrow_mut() = Some(title);
+        *self.imp().header_scanner.borrow_mut() = Some(scanner);
+        both
+    }
+
+    pub(super) fn set_header_scanner(&self, name: &str) {
+        let Some(button) = self.imp().header_scanner.borrow().clone() else { return };
+        button.set_visible(!name.is_empty());
+        if let Some(label) = button.child().and_then(|b| b.first_child()).and_downcast::<gtk::Label>() {
+            label.set_label(name);
+        }
+    }
+
     /// The inspector's two halves: Scan, how the film is read, and Edit, how the picture looks.
     /// Returns the box the editing controls go in.
     pub(super) fn build_inspector_modes(&self, inspector: &gtk::Box) -> gtk::Box {
@@ -415,6 +450,11 @@ impl Window {
                 win.remember(|p| p.scan_dpi = dpi);
             }
         });
+        // The header shows the same choice, next to the Scan button it belongs to.
+        if let Some(header) = self.imp().header_dpi.borrow().as_ref() {
+            row.bind_property("model", header, "model").sync_create().build();
+            row.bind_property("selected", header, "selected").bidirectional().sync_create().build();
+        }
         self.fill_resolutions();
 
         gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build()

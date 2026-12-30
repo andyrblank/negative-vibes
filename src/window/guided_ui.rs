@@ -337,6 +337,10 @@ impl Window {
         if let Some(split) = self.imp().guide_split.borrow().as_ref() {
             split.set_show_sidebar(show);
         }
+        // Both dock at the end: there is room for one of them beside the picture.
+        if show && let Some(inspector) = self.imp().inner_split.borrow().as_ref() {
+            inspector.set_show_sidebar(false);
+        }
     }
 
     /// A preview or scan was started from outside the guide (the header buttons, the scan menu,

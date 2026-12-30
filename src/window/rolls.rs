@@ -119,7 +119,7 @@ impl Window {
     pub(super) fn update_roll_title(&self) {
         let Some(name) = self.imp().roll.borrow().as_ref().map(|r| r.name.clone()) else { return };
         if let Some(t) = self.imp().header_title.borrow().as_ref() {
-            t.set_title(&name);
+            t.set_label(&name);
         }
         if let Some(t) = self.imp().roll_label.borrow().as_ref() {
             t.set_label(&name);

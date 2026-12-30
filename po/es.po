@@ -2425,3 +2425,6 @@ msgstr "El aspecto de la imagen. Los cambios aquí nunca requieren un nuevo esca
 
 msgid "Edit"
 msgstr "Editar"
+
+msgid "The scanner is working. Choose another when it has finished."
+msgstr "El escáner está trabajando. Elija otro cuando haya terminado."

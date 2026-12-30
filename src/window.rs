@@ -19,7 +19,11 @@ pub(crate) mod imp {
         pub loading_picture: RefCell<Option<gtk::Spinner>>,
         pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
         pub roll_label: RefCell<Option<gtk::Label>>,
-        pub header_title: RefCell<Option<adw::WindowTitle>>,
+        pub header_title: RefCell<Option<gtk::Label>>,
+        /// The scanner's name under the title, which opens Choose a Scanner.
+        pub header_scanner: RefCell<Option<gtk::Button>>,
+        /// The header's resolution, a view of `scan_res_row`.
+        pub header_dpi: RefCell<Option<gtk::DropDown>>,
         pub preview_btn: RefCell<Option<gtk::Button>>,
         pub scan_btn: RefCell<Option<adw::SplitButton>>,
         pub progress_bar: RefCell<Option<gtk::ProgressBar>>,
@@ -409,7 +413,7 @@ impl Window {
 
         let sidebar_btn = gtk::ToggleButton::builder().active(true).icon_name("sidebar-show-symbolic").tooltip_text(tr("Show Frames (F9)")).build();
 
-        let inspector_btn = gtk::ToggleButton::builder().icon_name("view-dual-symbolic").tooltip_text(tr("Show Inspector (Shift+F9)")).build();
+        let inspector_btn = gtk::ToggleButton::builder().active(true).icon_name("view-dual-symbolic").tooltip_text(tr("Show Inspector (Shift+F9)")).build();
 
         let preview_btn = gtk::Button::builder().label(tr("Preview")).tooltip_text(tr("Preview the film (Ctrl+R)")).sensitive(false).build();
 
@@ -467,7 +471,7 @@ impl Window {
 
         let open_btn = gtk::Button::builder().icon_name("folder-open-symbolic").tooltip_text(tr("Open Roll… (Ctrl+O)")).build();
 
-        let title_widget = adw::WindowTitle::new("Negative Vibes", "");
+        let title_widget = self.build_header_title();
 
         header.pack_start(&sidebar_btn);
         let compact_new = gtk::Button::builder().icon_name("document-new-symbolic").action_name("win.new-roll").visible(false).tooltip_text(tr("New Roll…")).build();
@@ -480,6 +484,9 @@ impl Window {
         header.set_title_widget(Some(&title_widget));
         header.pack_end(&menu_btn);
         header.pack_end(&scan_btn);
+        let header_dpi = gtk::DropDown::builder().tooltip_text(tr("Scan Resolution")).build();
+        header.pack_end(&header_dpi);
+        *self.imp().header_dpi.borrow_mut() = Some(header_dpi.clone());
         header.pack_end(&export_btn);
         header.pack_end(&queue_btn);
         header.pack_end(&open_btn);
@@ -655,16 +662,19 @@ impl Window {
         let main_stack = gtk::Stack::new();
         main_stack.set_hhomogeneous(false);
         main_stack.set_vhomogeneous(false);
-        // Keep a single film selector visible when the inspector is open.
+        // One film selector at a time: the header's gives way to the one in the inspector's Edit half.
         let film = film_type_btn.downgrade();
         let stack = main_stack.downgrade();
         let toggle = inspector_btn.downgrade();
+        let weak = self.downgrade();
         let sync_film = move || {
-            if let (Some(film), Some(stack), Some(toggle)) = (film.upgrade(), stack.upgrade(), toggle.upgrade()) {
-                film.set_visible(!toggle.is_active() && stack.visible_child_name().as_deref() == Some("canvas"));
+            if let (Some(film), Some(stack), Some(toggle), Some(win)) = (film.upgrade(), stack.upgrade(), toggle.upgrade(), weak.upgrade()) {
+                let editing = win.imp().mode_buttons.borrow().as_ref().is_some_and(|(_, edit)| edit.is_active());
+                film.set_visible(!(toggle.is_active() && editing) && stack.visible_child_name().as_deref() == Some("canvas"));
             }
         };
         let sync_inspector = sync_film.clone();
+        let sync_half = sync_film.clone();
         inspector_btn.connect_toggled(move |_| sync_inspector());
         main_stack.connect_visible_child_name_notify(move |_| sync_film());
         main_stack.add_named(&no_scanner, Some("no-scanner"));
@@ -674,6 +684,9 @@ impl Window {
 
         // ── Inspector panel ───────────────────────────────────────────────
         let inspector_box = self.build_inspector();
+        if let Some((_, edit)) = self.imp().mode_buttons.borrow().as_ref() {
+            edit.connect_toggled(move |_| sync_half());
+        }
 
         // ── Toolbar view ──────────────────────────────────────────────────
         let toolbar_view = adw::ToolbarView::new();
@@ -717,7 +730,6 @@ impl Window {
         // Do not squeeze controls to zero width while the split view animates.
         let inspector_view = gtk::ScrolledWindow::builder().child(&inspector_box).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).build();
         inner_split.set_sidebar(Some(&inspector_view));
-        inner_split.set_show_sidebar(false);
         inner_split.set_sidebar_width_fraction(0.28);
         inner_split.set_min_sidebar_width(310.0);
 
@@ -830,13 +842,15 @@ impl Window {
             for split in [&inner_split, &guide_split] {
                 rule.add_setter(split, "collapsed", Some(&true.to_value()));
             }
-            rule.add_setter(&film_box, "visible", Some(&false.to_value()));
+            // Beside the picture the inspector starts open; over the picture it waits to be asked.
+            rule.add_setter(&inner_split, "show-sidebar", Some(&false.to_value()));
             if narrow {
+                rule.add_setter(&film_box, "visible", Some(&false.to_value()));
                 rule.add_setter(&title_widget, "visible", Some(&false.to_value()));
                 rule.add_setter(&outer_split, "collapsed", Some(&true.to_value()));
                 rule.add_setter(&outer_split, "show-sidebar", Some(&false.to_value()));
                 rule.add_setter(&compact_new, "visible", Some(&true.to_value()));
-                for w in [export_btn.upcast_ref::<gtk::Widget>(), open_btn.upcast_ref()] {
+                for w in [export_btn.upcast_ref::<gtk::Widget>(), open_btn.upcast_ref(), header_dpi.upcast_ref()] {
                     rule.add_setter(w, "visible", Some(&false.to_value()));
                 }
             }
@@ -873,7 +887,6 @@ impl Window {
         self.setup_loupe_pointer(&frame_overlay);
         *self.imp().frame_list.borrow_mut() = Some(frame_list.clone());
         *self.imp().toast_overlay.borrow_mut() = Some(toast_overlay);
-        *self.imp().header_title.borrow_mut() = Some(title_widget);
         *self.imp().preview_btn.borrow_mut() = Some(preview_btn.clone());
         *self.imp().scan_btn.borrow_mut() = Some(scan_btn.clone());
         *self.imp().progress_bar.borrow_mut() = Some(progress_bar);
@@ -1519,11 +1532,12 @@ impl Window {
 
         // All pages stay reachable without horizontal scrolling, including
         // translated labels at the minimum inspector width.
-        let tabs = gtk::Grid::builder().column_homogeneous(true).row_spacing(3).column_spacing(3).margin_start(8).margin_end(8).margin_bottom(4).build();
+        let tabs = gtk::Grid::builder().column_spacing(3).margin_start(12).margin_end(12).margin_top(6).margin_bottom(4).build();
         let mut first: Option<gtk::ToggleButton> = None;
         for (i, key) in ["conversion", "tone", "detail"].into_iter().enumerate() {
             let page = insp_stack.child_by_name(key).unwrap();
-            let button = gtk::ToggleButton::with_label(&insp_stack.page(&page).title().unwrap());
+            // As wide as its word needs before the rest is shared out: equal thirds cut "Conversion" short.
+            let button = gtk::ToggleButton::builder().label(insp_stack.page(&page).title().unwrap()).hexpand(true).build();
             button.set_group(first.as_ref());
             if i == 0 {
                 button.set_active(true);
@@ -2475,9 +2489,7 @@ impl Window {
                     self.imp().film_window_mm.set(None);
                     self.imp().manual_advance.set(false);
                     self.take_advance();
-                    if let Some(t) = self.imp().header_title.borrow().as_ref() {
-                        t.set_subtitle("");
-                    }
+                    self.set_header_scanner("");
                     if let Some(r) = self.imp().ir_row.borrow().as_ref() {
                         r.set_visible(false);
                     }
