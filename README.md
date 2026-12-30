@@ -103,7 +103,7 @@ flatpak install --user flathub org.flatpak.Builder
 git clone https://github.com/andyrblank/negative-vibes.git
 cd negative-vibes
 flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean \
-  --default-branch=v500 build-flatpak build-aux/io.github.cschalle.NegativeVibes.V500.json
+  --disable-rofiles-fuse --default-branch=v500 build-flatpak build-aux/io.github.cschalle.NegativeVibes.V500.json
 
 flatpak run io.github.cschalle.NegativeVibes.Devel//v500
 ```
