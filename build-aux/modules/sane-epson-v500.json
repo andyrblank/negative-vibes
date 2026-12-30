@@ -1,0 +1,27 @@
+{
+  "name": "sane-epson-v500",
+  "buildsystem": "simple",
+  "build-commands": [
+    "./autogen.sh",
+    "BACKENDS=epson_v500 ./configure --prefix=/app --libdir=/app/lib --sysconfdir=/app/etc --disable-locking --with-usb",
+    "make -j${FLATPAK_BUILDER_N_JOBS} SUBDIRS='include lib sanei backend'",
+    "install -Dm755 backend/.libs/libsane-epson_v500.so.1 /app/lib/sane/libsane-epson_v500.so.1",
+    "install -Dm644 backend/epson_v500.conf /app/etc/sane.d/epson_v500.conf",
+    "install -d /app/etc/sane.d/dll.d",
+    "echo epson_v500 > /app/etc/sane.d/dll.d/epson_v500",
+    "install -Dm644 -t /app/share/licenses/sane-epson-v500 COPYING LICENSE"
+  ],
+  "sources": [
+    {
+      "type": "git",
+      "url": "https://gitlab.com/andyrblank/backends.git",
+      "commit": "833fd31e72a52b071595f83c901230b202d25e87"
+    },
+    {
+      "type": "shell",
+      "commands": [
+        "echo 1.4.0 > .tarball-version"
+      ]
+    }
+  ]
+}

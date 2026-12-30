@@ -1,0 +1,70 @@
+name: Flatpak with the V500 driver
+
+# This fork's own package: the app with the epson_v500 SANE driver built in. Every change builds
+# it; it becomes the download on the Releases page only when this is run by hand with "publish".
+on:
+  push:
+    branches: [v500-infrared]
+    paths-ignore:
+      - '**.md'
+      - 'screenshots/**'
+      - 'LICENSE'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put the package on the Releases page
+        type: boolean
+        default: false
+
+concurrency:
+  group: flatpak-v500-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: negative-vibes-v500.flatpak
+          manifest-path: build-aux/io.github.cschalle.NegativeVibes.V500.json
+          branch: v500
+          cache-key: flatpak-builder-v500-${{ github.sha }}
+          restore-cache: true
+          upload-artifact: false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: negative-vibes-v500-flatpak
+          path: negative-vibes-v500.flatpak
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: negative-vibes-v500-flatpak
+
+      - name: Replace the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v500 --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create v500 negative-vibes-v500.flatpak --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Negative Vibes with the V500 driver" \
+            --notes "Built from ${GITHUB_SHA::7} on $(date -u +%Y-%m-%d). The V500 driver inside (epson_v500) is experimental and is not an official SANE backend. See the README for where it comes from and how to install this package. A newer build replaces this one."

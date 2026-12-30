@@ -21,7 +21,8 @@ you can change your mind about the look at any time and export again.
 
 - **A flatbed workflow.** One preview shows the whole holder. Draw a box around every negative and
   scan them all with one button.
-- **Infrared on the V500**, through a [new SANE driver](https://gitlab.com/andyrblank/backends/-/tree/epson_v500).
+- **Infrared on the V500**, through a driver that is built in. It is
+  [not an official SANE backend yet](#where-the-driver-comes-from).
   Color and infrared are scanned one after the other, and the infrared only once per frame, also
   with several samples or multi-exposure.
 - **Scan and Edit tabs**, so it is clear which settings need a new scan and which never do.
@@ -63,9 +64,51 @@ At the moment boxes are drawn by hand: negatives are not found automatically on 
 
 ## Setting up the V500
 
-The V500 driver is not part of SANE yet, and the original project's Flatpak contains neither the
-driver nor the changes above, so both are built from source. This has been tried with one V500, on
-Linux Mint. The scanner needs firmware 1.02 or newer.
+This version's Flatpak recipe has the V500 driver built in, next to the drivers for the Plustek and
+SANE's other scanners. It installs beside the original Negative Vibes and does not replace it.
+
+### Where the driver comes from
+
+> **The V500 driver is not an official SANE backend.** SANE has not reviewed or accepted it.
+
+- It is called `epson_v500`, and its source is in
+  [a fork of SANE](https://gitlab.com/andyrblank/backends/-/tree/epson_v500). The package builds
+  the exact version named in `build-aux/modules/sane-epson-v500.json`.
+- It was written for this scanner from the USB traffic between the V500 and Epson's own software. It
+  contains none of Epson's code or firmware.
+- It has been tried with one V500, on Linux Mint. Treat it as experimental. The scanner needs firmware
+  1.02 or newer; the driver refuses older ones.
+- The hope is to offer it to SANE. Please do not report problems with it to SANE until then.
+
+### 1. Allow access to the scanner
+
+Most systems do not know this scanner yet and only let the administrator use it. This rule lets
+whoever is sitting at the computer use it:
+
+```sh
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="04b8", ATTR{idProduct}=="0130", ENV{libsane_matched}="yes", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/60-epson-v500.rules
+sudo udevadm control --reload
+```
+
+Then unplug the scanner's USB cable and plug it in again.
+
+### 2. Build and install the Flatpak
+
+This downloads the GNOME development files the first time, which are large.
+
+```sh
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.flatpak.Builder
+
+git clone https://github.com/andyrblank/negative-vibes.git
+cd negative-vibes
+flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean \
+  --default-branch=v500 build-flatpak build-aux/io.github.cschalle.NegativeVibes.V500.json
+
+flatpak run io.github.cschalle.NegativeVibes.Devel//v500
+```
+
+### Without Flatpak
 
 Install what is listed under [Building](#building), and for the driver also `git`, `autoconf`,
 `autoconf-archive`, `automake`, `libtool`, `gettext`, `pkg-config` and the libusb 1.0 development
@@ -92,8 +135,8 @@ target/release/nv-cli probe        # lists the scanner and what it can do
 target/release/negative-vibes
 ```
 
-If `probe` finds nothing, check that no other program is using the scanner and that your user may
-open it (USB `04b8:0130`). Set `SANE_DEBUG_EPSON_V500=4` to see the driver's messages.
+If `probe` finds nothing, check step 1 and that no other program is using the scanner. Set
+`SANE_DEBUG_EPSON_V500=4` to see the driver's messages.
 
 Paper works too, from any SANE program that is started with the same two variables.
 
@@ -161,7 +204,7 @@ Help pages are in `help/` (open them with F1 in the app, or `yelp help/C`).
 
 ## Installing
 
-**This version has no ready-made package:** follow [Setting up the V500](#setting-up-the-v500).
+**For this version,** with the V500 driver built in, follow [Setting up the V500](#setting-up-the-v500).
 
 For the Plustek scanners you can also use the original project's Flatpak, without the changes listed
 above. It is built automatically from the latest code on its `main`.
