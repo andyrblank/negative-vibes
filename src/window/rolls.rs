@@ -197,6 +197,7 @@ impl Window {
         if let Some(roll) = imp.roll.borrow().as_ref() {
             roll.settings.process.apply_to(&mut params);
         }
+        settings::settle_defect(&mut params);
         self.sync_widgets(&params);
         imp.proc_params.replace(Some(params));
         self.fill_resolutions();

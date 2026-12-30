@@ -1845,6 +1845,7 @@ impl Window {
         p.dust.detection = dust_detection;
         p.dust.method = dust_method;
         p.dust.defect = dust_defect;
+        settings::settle_defect(&mut p);
         // The spread function is only meaningful at the pitch it was measured
         // at, so an imported file -- which records no resolution, and stores
         // `0` for it -- leaves this off rather than guessing.

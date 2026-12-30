@@ -239,7 +239,8 @@ impl Settings {
             dust_mode: ch(old.dust.mode, new.dust.mode),
             dust_detection: ch(old.dust.detection, new.dust.detection),
             dust_method: ch(old.dust.method, new.dust.method),
-            dust_defect: ch(old.dust.defect, new.dust.defect),
+            // It goes with the method: one saved for the other method must not come back.
+            dust_defect: (old.dust.method != new.dust.method || old.dust.defect != new.dust.defect).then_some(new.dust.defect),
             dust_exclude: (old.dust.exclude != new.dust.exclude).then(|| new.dust.exclude.clone()),
             dust_include: (old.dust.include != new.dust.include).then(|| new.dust.include.clone()),
             deconv_strength: chf(old.deconv.strength, new.deconv.strength),

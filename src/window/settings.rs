@@ -18,6 +18,15 @@ pub(super) fn base_params() -> ProcessParams {
     default_params_for(&builtin_profiles()[0])
 }
 
+/// The defect type is a choice for software detection only, and its row is
+/// hidden for infrared, where dust is dark. A "bright" left over from the
+/// software method would find none of it.
+pub(super) fn settle_defect(p: &mut ProcessParams) {
+    if p.dust.method == nv_process::DustMethod::Infrared {
+        p.dust.defect = nv_process::DefectType::Dark;
+    }
+}
+
 impl Window {
     /// Defaults, then the roll's settings, then the frame's own.
     pub(super) fn effective_params(&self, idx: u32) -> ProcessParams {
@@ -28,6 +37,7 @@ impl Window {
                 f.overrides.apply_to(&mut p);
             }
         }
+        settle_defect(&mut p);
         // How marks are painted is a preference, not part of a frame's look.
         p.dust.align_limit = self.imp().prefs.borrow().ir_align_limit;
         let m = self.imp().prefs.borrow().mark_colour;

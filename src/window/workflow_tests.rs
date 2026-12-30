@@ -248,6 +248,36 @@ fn check_dust_pair_export(win: &Window) {
     imp.roll.borrow_mut().as_mut().unwrap().frame_mut(2).unwrap().overrides.dust_method = None;
 }
 
+/// The defect type belongs to software detection. Its row is hidden for
+/// infrared, where "bright" would find no dust at all.
+fn check_defect_type(win: &Window) {
+    use nv_process::{DefectType, DustMethod};
+    let imp = win.imp();
+    let method = imp.dust_method_row.borrow().clone().unwrap();
+    let defect = imp.dust_defect_row.borrow().clone().unwrap();
+    let used = || {
+        let shown = imp.proc_params.borrow().as_ref().unwrap().dust.clone();
+        let saved = win.effective_params(1).dust;
+        assert_eq!((shown.method, shown.defect), (saved.method, saved.defect), "the window and the export differ");
+        (saved.method, saved.defect)
+    };
+    method.set_selected(1);
+    defect.set_selected(1);
+    assert_eq!(used(), (DustMethod::Software, DefectType::Bright));
+    method.set_selected(0);
+    assert_eq!(used(), (DustMethod::Infrared, DefectType::Dark));
+
+    // A roll saved with the hidden setting still on "bright".
+    imp.roll.borrow_mut().as_mut().unwrap().frame_mut(1).unwrap().overrides.dust_defect = Some(DefectType::Bright);
+    win.load_params_for(Some(1));
+    assert_eq!(used(), (DustMethod::Infrared, DefectType::Dark));
+    method.set_selected(1);
+    used();
+    defect.set_selected(0);
+    method.set_selected(0);
+    assert_eq!(used(), (DustMethod::Infrared, DefectType::Dark));
+}
+
 /// A scanner and an imported four-channel file both offer IR. Film type
 /// must still gate acquisition and detection independently of the editor.
 fn check_infrared_guard(win: &Window) {
@@ -281,6 +311,9 @@ fn check_infrared_guard(win: &Window) {
         assert_eq!(toast(), tr("Scanning without infrared. Only colour negatives support infrared."));
         win.handle_scan_event(ScanEvent::Cancelled);
     }
+    film.set_selected(0);
+    check_defect_type(win);
+    film.set_selected(3);
     // Blocking IR does not edit the preference or silently run another filter.
     assert_eq!(win.effective_params(1).dust.method, DustMethod::Infrared);
     film.set_selected(0);
