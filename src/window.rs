@@ -191,6 +191,9 @@ pub(crate) mod imp {
         pub copied_look: RefCell<Option<nv_process::ProcessParams>>,
         pub selected_frames: RefCell<Vec<u32>>,
         pub selection_label: RefCell<Option<gtk::Label>>,
+        /// The inspector's Scan and Edit buttons, and whether a scan (or a preview) was shown last.
+        pub mode_buttons: RefCell<Option<(gtk::ToggleButton, gtk::ToggleButton)>>,
+        pub shown_scan: Cell<Option<bool>>,
         pub scope_buttons: RefCell<Option<(gtk::ToggleButton, gtk::ToggleButton)>>,
         pub group_history: RefCell<super::selection::GroupHistory>,
         pub selected_frame: RefCell<Option<u32>>,
@@ -1218,11 +1221,13 @@ impl Window {
                 win.set_scope(imp::Scope::Frame);
             }
         });
-        inspector_box.append(&scope_box);
+        // What needs a new scan, and what never does, are kept apart.
+        let edit_box = self.build_inspector_modes(&inspector_box);
+        edit_box.append(&scope_box);
 
         let histogram_area = self.build_histogram();
         *self.imp().histogram_area.borrow_mut() = Some(histogram_area.clone());
-        inspector_box.append(&histogram_area);
+        edit_box.append(&histogram_area);
         // ── Detail page: dust and scratches ───────────────────────────────
         let detail_page = adw::PreferencesPage::new();
         let dust_group = adw::PreferencesGroup::builder().title(tr("Dust and Scratches")).build();
@@ -1512,12 +1517,11 @@ impl Window {
             });
         }
 
-        insp_stack.add_titled(&self.build_scan_page(), Some("scan"), tr("Scanner"));
-        // All four pages stay reachable without horizontal scrolling, including
+        // All pages stay reachable without horizontal scrolling, including
         // translated labels at the minimum inspector width.
         let tabs = gtk::Grid::builder().column_homogeneous(true).row_spacing(3).column_spacing(3).margin_start(8).margin_end(8).margin_bottom(4).build();
         let mut first: Option<gtk::ToggleButton> = None;
-        for (i, key) in ["conversion", "tone", "detail", "scan"].into_iter().enumerate() {
+        for (i, key) in ["conversion", "tone", "detail"].into_iter().enumerate() {
             let page = insp_stack.child_by_name(key).unwrap();
             let button = gtk::ToggleButton::with_label(&insp_stack.page(&page).title().unwrap());
             button.set_group(first.as_ref());
@@ -1533,11 +1537,11 @@ impl Window {
                     stack.set_visible_child_name(key);
                 }
             });
-            tabs.attach(&button, (i % 2) as i32, (i / 2) as i32, 1, 1);
+            tabs.attach(&button, i as i32, 0, 1, 1);
         }
         chrome::let_buttons_shrink(&tabs);
-        inspector_box.append(&tabs);
-        inspector_box.append(&insp_stack);
+        edit_box.append(&tabs);
+        edit_box.append(&insp_stack);
 
         // ── Store inspector handles ───────────────────────────────────────
         *self.imp().image_type_row.borrow_mut() = Some(image_type_row.clone());

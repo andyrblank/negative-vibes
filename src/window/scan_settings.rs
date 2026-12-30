@@ -281,6 +281,50 @@ impl Window {
         if r.is_empty() { FALLBACK_DPI.to_vec() } else { r }
     }
 
+    /// The inspector's two halves: Scan, how the film is read, and Edit, how the picture looks.
+    /// Returns the box the editing controls go in.
+    pub(super) fn build_inspector_modes(&self, inspector: &gtk::Box) -> gtk::Box {
+        let stack = gtk::Stack::builder().vexpand(true).build();
+        let switch = gtk::Box::builder().css_classes(["linked"]).homogeneous(true).margin_top(12).margin_start(12).margin_end(12).margin_bottom(6).build();
+        let half = |name: &str, label: &str, note: &str| {
+            let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let note = gtk::Label::builder().label(note).wrap(true).xalign(0.0).margin_start(14).margin_end(14).margin_bottom(4).css_classes(["caption", "dim-label"]).build();
+            page.append(&note);
+            stack.add_named(&page, Some(name));
+            let button = gtk::ToggleButton::with_label(label);
+            let (stack, name) = (stack.downgrade(), name.to_owned());
+            button.connect_toggled(move |b| {
+                if b.is_active()
+                    && let Some(stack) = stack.upgrade()
+                {
+                    stack.set_visible_child_name(&name);
+                }
+            });
+            switch.append(&button);
+            (page, button)
+        };
+        let (scan_page, scan) = half("scan", tr("Scan"), tr("How the scanner reads the film. Changes here need a new scan."));
+        let (edit_page, edit) = half("edit", tr("Edit"), tr("How the picture looks. Changes here never need a new scan."));
+        edit.set_group(Some(&scan));
+        scan.set_active(true);
+        super::chrome::let_buttons_shrink(&switch);
+        scan_page.append(&self.build_scan_page());
+        inspector.append(&switch);
+        inspector.append(&stack);
+        *self.imp().mode_buttons.borrow_mut() = Some((scan, edit));
+        edit_page
+    }
+
+    /// Turn the inspector to Edit as a finished scan comes up, and to Scan for a frame still to be
+    /// scanned. Going from one scan, or one preview, to the next leaves it where the person put it.
+    pub(super) fn inspector_follows(&self, is_scan: bool) {
+        if self.imp().shown_scan.replace(Some(is_scan)) != Some(is_scan)
+            && let Some((scan, edit)) = self.imp().mode_buttons.borrow().clone()
+        {
+            if is_scan { edit } else { scan }.set_active(true);
+        }
+    }
+
     /// The inspector page: resolution, and what it costs in pixels and bytes.
     pub(super) fn build_scan_page(&self) -> gtk::ScrolledWindow {
         let page = adw::PreferencesPage::new();

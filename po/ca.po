@@ -2416,3 +2416,12 @@ msgstr "{} fotogrames seleccionats igualats"
 
 msgid "Previews have no infrared. The final scan will capture it."
 msgstr "Les previsualitzacions no tenen infraroig. L'escaneig final el capturarà."
+
+msgid "How the scanner reads the film. Changes here need a new scan."
+msgstr "Com llegeix la pel·lícula l'escàner. Els canvis aquí requereixen un nou escaneig."
+
+msgid "How the picture looks. Changes here never need a new scan."
+msgstr "L'aspecte de la imatge. Els canvis aquí mai no requereixen un nou escaneig."
+
+msgid "Edit"
+msgstr "Edita"

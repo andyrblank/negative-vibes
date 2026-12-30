@@ -972,11 +972,13 @@ canvas between them and the canvas toolbar at the bottom. The Scan a Roll guide 
   Frames, or **Next Frame** on a manual-advance scanner.
 - **Canvas:** a custom widget with zoom and pan, the frame rectangle with handles (Shift locks
   the aspect), the pipettes, the densitometer, dust marks, brush strokes and the HQ view.
-- **Inspector pages:** **Conversion** (film, film base, exposure, colour cast, straighten),
+- **Inspector:** two halves, **Scan** and **Edit**, each saying whether its changes need a new
+  scan. A finished scan brings up Edit, a frame still to be scanned brings up Scan. Edit has the
+  roll or frame choice, the histogram and three pages: **Conversion** (film, film base, exposure, colour cast, straighten),
   **Tone** (levels histogram, curves, balance, pipettes), **Detail** (dust, unsharp mask, noise,
   local contrast, saturation, restore faded colour, colour wheel, selective colour, convert to
-  grey, brush size and masks) and **Scan** (resolution from the device's own steps with the live
-  size of the rectangle, infrared, samples, multi-exposure).
+  grey, brush size and masks). Scan has the resolution from the device's own steps with the live
+  size of the rectangle, infrared, samples and multi-exposure.
 - **Bottom bar:** zoom, rotate and flip, the tool toggles (Frame, Pipette, Densitometer, Protect,
   Heal, Unmask, Loupe, HQ), Before/After and the Map.
 - **Adaptive layout.** The window goes down to 360 px wide. Below 860 sp both side panels slide

@@ -202,6 +202,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
     wait_for(|| imp.histogram.borrow().is_some() && !imp.render_busy.get());
     assert!(imp.canvas_picture.borrow().as_ref().unwrap().paintable().is_some());
     assert!(imp.last_rgb.borrow().2.len() > 300_000);
+    check_inspector_halves(&win);
     snapshot(&win, "tulipes");
     check_dust_pair_export(&win);
     super::batch::check_advance_buttons(&win);
@@ -520,6 +521,27 @@ fn check_matching_selected_frames(win: &Window) {
     win.set_selection(all, Some(1));
     assert_eq!(win.analysis_targets(), None);
     win.set_selection(selection, focus);
+}
+
+/// A finished scan brings up Edit; what needs a new scan is on the other half.
+fn check_inspector_halves(win: &Window) {
+    let imp = win.imp();
+    let (scan, edit) = imp.mode_buttons.borrow().clone().unwrap();
+    let split = imp.inner_split.borrow().clone().unwrap();
+    split.set_show_sidebar(true);
+    let resolution = imp.scan_res_row.borrow().clone().unwrap();
+    let exposure = imp.exposure_row.borrow().clone().unwrap();
+    assert!(edit.is_active() && !scan.is_active(), "both frames are scans");
+    wait_for(|| exposure.is_mapped() && !resolution.is_mapped());
+    scan.set_active(true);
+    wait_for(|| resolution.is_mapped() && !exposure.is_mapped());
+    snapshot(win, "inspector-scan");
+    // The next scan leaves the choice alone; a frame still to be scanned, and then a scan, do not.
+    win.inspector_follows(true);
+    assert!(scan.is_active());
+    win.inspector_follows(false);
+    win.inspector_follows(true);
+    assert!(edit.is_active());
 }
 
 /// The side panels must not take the window's own buttons away.

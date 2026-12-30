@@ -172,6 +172,7 @@ impl Window {
         self.imp().stroke_points.borrow_mut().clear();
         let Some(src) = self.frame_source(idx) else {
             self.clear_canvas();
+            self.inspector_follows(false);
             self.load_params_for(Some(idx));
             self.set_page(if self.imp().scan_target.get() == Some(idx) {
                 "canvas"
@@ -253,6 +254,7 @@ impl Window {
             a.queue_draw();
         }
         self.imp().preview_ready.set(src.is_preview);
+        self.inspector_follows(!src.is_preview);
         self.update_scan_controls();
         self.update_info_label();
     }
