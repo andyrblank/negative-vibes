@@ -64,7 +64,7 @@ At the moment boxes are drawn by hand: negatives are not found automatically on 
 
 ## Setting up the V500
 
-This version's Flatpak recipe has the V500 driver built in, next to the drivers for the Plustek and
+This version's Flatpak has the V500 driver built in, next to the drivers for the Plustek and
 SANE's other scanners. It installs beside the original Negative Vibes and does not replace it.
 
 ### Where the driver comes from
@@ -92,7 +92,23 @@ sudo udevadm control --reload
 
 Then unplug the scanner's USB cable and plug it in again.
 
-### 2. Build and install the Flatpak
+### 2. Install the Flatpak
+
+For 64-bit Intel and AMD computers. The GNOME runtime it needs (about 420 MB) is downloaded the first
+time.
+
+```sh
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+curl -LO https://github.com/andyrblank/negative-vibes/releases/download/v500/negative-vibes-v500.flatpak
+flatpak install --user negative-vibes-v500.flatpak
+
+flatpak run io.github.cschalle.NegativeVibes.Devel//v500
+```
+
+The package is on the [Releases page](https://github.com/andyrblank/negative-vibes/releases/tag/v500).
+To update, download it again and run the same `flatpak install` command.
+
+### Building the Flatpak yourself
 
 This downloads the GNOME development files the first time, which are large.
 
