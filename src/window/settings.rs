@@ -65,7 +65,7 @@ impl Window {
         // inspector's own read-back is not enough -- that only runs when
         // someone moves a control, so until they did, the stage sat switched
         // on and doing nothing.
-        params.deconv.px_per_mm = self.scan_px_per_mm();
+        params.deconv.px_per_mm = self.blur_px_per_mm();
 
         // No film base from the roll or the frame: read it off the rebate.
         // (Not stored: it follows the picture until someone sets one.)

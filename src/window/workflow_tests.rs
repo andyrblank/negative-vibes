@@ -723,6 +723,26 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
     win.holder_release(None, false);
     wait_for(|| win.selected() == Some(1) && !imp.preview_ready.get() && win.has_image());
 
+    // The Plustek's blur is not undone on this scanner, at a resolution where it would be on its own.
+    let undoes_blur = |scanner: &str| {
+        let scan = |name: &str, dpi: u32| {
+            let mut roll = imp.roll.borrow_mut();
+            let s = &mut roll.as_mut().unwrap().frames.iter_mut().find(|f| f.index == 1).unwrap().raw.as_mut().unwrap().scan;
+            (std::mem::replace(&mut s.scanner, name.into()), std::mem::replace(&mut s.resolution_dpi, dpi))
+        };
+        let (name, dpi) = scan(scanner, 3200);
+        win.load_params_for(Some(1));
+        let params = imp.proc_params.borrow().clone().unwrap();
+        let offered = imp.deconv_rows.borrow().as_ref().unwrap().2.get_sensitive();
+        scan(&name, dpi);
+        win.load_params_for(Some(1));
+        assert_eq!(offered, nv_process::deconv::kernels(&params.deconv, 1).is_some());
+        (name, offered)
+    };
+    assert_eq!(undoes_blur("Epson Perfection V500 Photo"), ("Epson Perfection V500 Photo".into(), false));
+    assert!(undoes_blur("Plustek OpticFilm 8200i").1);
+    idle();
+
     // The next holder goes on in the same roll, and what is left on it is never scanned as this one.
     win.next_holder();
     assert_eq!(imp.scan_target.get(), Some(8));

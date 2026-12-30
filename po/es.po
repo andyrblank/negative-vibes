@@ -1244,6 +1244,9 @@ msgstr "Muestra qué zona de la imagen ampliada estás viendo"
 msgid "Needs a scan made at 3600 dpi, the resolution the blur was measured at. An imported file does not record what it was scanned at."
 msgstr "Requiere un escaneo a 3600 ppp, la resolución a la que se midió el desenfoque. Los archivos importados carecen de este dato."
 
+msgid "Not available for this scanner: its blur has not been measured. Use Unsharp Mask instead."
+msgstr "No disponible para este escáner: no se ha medido su desenfoque. Usa la máscara de enfoque."
+
 msgid "Needs rescan"
 msgstr "Hay que volver a escanear"
 

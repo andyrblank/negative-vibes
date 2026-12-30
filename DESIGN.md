@@ -826,7 +826,8 @@ the sensor axis — each within 5% of what the model predicted, confirmed by re-
 slanted edge through the filtered image rather than by trusting the arithmetic. On a frame of
 film it measures 1.44× the mean gradient for 1.20× the grain.
 
-Two limits are deliberate. The stage does nothing unless it is told what the scan was sampled at,
+Three limits are deliberate. It is only for the scanner it was measured on: the OpticFilm 8200i.
+Another scanner's optics blur differently, so there the control is greyed out and says why. The stage does nothing unless it is told what the scan was sampled at,
 because a raw PNM does not record it and a spread function applied at the wrong pitch is a
 different filter rather than a correction; and it only engages within 0.7–1.4× of 3600 dpi,
 because that is the only resolution measured. A proxy's reduction is understood rather than

@@ -1754,10 +1754,22 @@ impl Window {
     /// What the selected frame was scanned at, in pixels per millimetre, or
     /// `None` when nothing recorded it. An imported file stores `0`, which is
     /// not a resolution and must not be treated as one.
-    pub(super) fn scan_px_per_mm(&self) -> Option<f32> {
+    fn scan_px_per_mm(&self) -> Option<f32> {
         let imp = self.imp();
         let dpi = self.selected().and_then(|i| imp.roll.borrow().as_ref()?.frame(i)?.raw.as_ref().map(|r| r.scan.resolution_dpi)).filter(|d| *d > 0)?;
         Some(dpi as f32 / 25.4)
+    }
+
+    /// Whether the selected frame's scan came from a scanner whose blur was never measured.
+    fn blur_unmeasured(&self) -> bool {
+        let known = self.selected().and_then(|i| self.imp().roll.borrow().as_ref()?.frame(i)?.raw.as_ref().map(|r| nv_process::deconv::measured_on(&r.scan.scanner)));
+        known == Some(false)
+    }
+
+    /// The pitch to undo the scanner's blur at: `None`, which leaves it alone, for a
+    /// scanner it was not measured on.
+    pub(super) fn blur_px_per_mm(&self) -> Option<f32> {
+        if self.blur_unmeasured() { None } else { self.scan_px_per_mm() }
     }
 
     fn read_params_from_inspector(&self) -> Option<ProcessParams> {
@@ -1841,7 +1853,7 @@ impl Window {
             let (on, v, _) = rows.as_ref()?;
             (on.is_active(), v.value() as f32)
         };
-        p.deconv = nv_process::DeconvParams { strength: if deconv_on { deconv_strength } else { 0.0 }, px_per_mm: self.scan_px_per_mm() };
+        p.deconv = nv_process::DeconvParams { strength: if deconv_on { deconv_strength } else { 0.0 }, px_per_mm: self.blur_px_per_mm() };
         p.detail.usm = nv_process::UsmParams { enabled: usm_enabled, amount: usm_amount, radius: usm_radius, threshold: usm_threshold };
         p.detail.noise = noise;
         p.detail.local_contrast = self.imp().local_contrast_row.borrow().as_ref()?.value() as f32;
@@ -1953,11 +1965,13 @@ impl Window {
             // Say so rather than sit there looking willing: an imported file
             // records no resolution, and a scan at one the blur was never
             // measured at cannot be corrected from this measurement.
-            let usable = nv_process::DeconvParams { strength: 100.0, px_per_mm: self.scan_px_per_mm() };
+            let usable = nv_process::DeconvParams { strength: 100.0, px_per_mm: self.blur_px_per_mm() };
             let ok = !usable.is_off() && nv_process::deconv::kernels(&usable, 1).is_some();
             group.set_sensitive(ok);
             group.set_description(Some(if ok {
                 tr("Undoes the scanner's own measured blur, before the negative is converted.")
+            } else if self.blur_unmeasured() {
+                tr("Not available for this scanner: its blur has not been measured. Use Unsharp Mask instead.")
             } else {
                 tr("Needs a scan made at 3600 dpi, the resolution the blur was measured at. An imported file does not record what it was scanned at.")
             }));

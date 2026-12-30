@@ -207,6 +207,14 @@ fn kernel_from(transfer: &[f32; BANDS], alias: &[f32; BANDS], strength: f32, px_
     taps
 }
 
+/// Whether the blur was measured on this scanner (vendor and model). Another
+/// scanner has other optics, so undoing this blur there would only be a
+/// sharpening nobody chose. Rolls from before the name was kept have none, and
+/// are taken to be from the scanner the app was first written for.
+pub fn measured_on(scanner: &str) -> bool {
+    scanner.is_empty() || scanner.to_lowercase().contains("opticfilm 8200i")
+}
+
 /// The two kernels for a picture sampled at `px_per_mm` after a `factor`
 /// reduction: down the scan (the feed axis) and across it (the sensor axis).
 pub fn kernels(params: &DeconvParams, factor: usize) -> Option<([f32; TAPS], [f32; TAPS])> {
@@ -295,6 +303,16 @@ mod tests {
     use super::*;
 
     const REF: f32 = REFERENCE_PX_PER_MM;
+
+    #[test]
+    fn the_blur_belongs_to_the_scanner_it_was_measured_on() {
+        for ours in ["Plustek OpticFilm 8200i", "PLUSTEK OpticFilm 8200i SE", ""] {
+            assert!(measured_on(ours), "{ours}");
+        }
+        for other in ["Epson Perfection V500 Photo", "Plustek OpticFilm 7600i"] {
+            assert!(!measured_on(other), "{other}");
+        }
+    }
 
     /// The measured spread function itself, as a kernel, so a test can blur a
     /// synthetic edge the way the scanner would before asking the filter to
