@@ -180,6 +180,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
         }
     }
     check_shared_raw(&win);
+    check_window_buttons(&win);
     check_scanner_picker(&win);
     // Two actual Plustek negatives supplied with the project, in a fresh
     // named roll. This also covers importing into a just-created directory.
@@ -488,6 +489,21 @@ fn check_immich_queue(win: &Window) {
     assert_eq!(win.frame_metadata(3, &win.export_settings()).0.coordinates(), Some([41.98, 2.82]));
     imp.immich_client.take();
     imp.immich_album.take();
+}
+
+/// The side panels must not take the window's own buttons away.
+fn check_window_buttons(win: &Window) {
+    let split = win.imp().inner_split.borrow().clone().unwrap();
+    let was_visible = split.shows_sidebar();
+    for show in [true, false] {
+        split.set_show_sidebar(show);
+        let header = find(win.upcast_ref::<gtk::Widget>(), &|_: &adw::HeaderBar| true).unwrap();
+        assert!(header.shows_end_title_buttons() && !header.is_ancestor(&split));
+        wait_for(|| find(&header, &|w: &gtk::WindowControls| w.side() == gtk::PackType::End && w.is_mapped()).is_some());
+    }
+    split.set_show_sidebar(true);
+    snapshot(win, "inspector-open");
+    split.set_show_sidebar(was_visible);
 }
 
 fn rotate_from_context_menu(win: &Window) {

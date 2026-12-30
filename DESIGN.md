@@ -957,9 +957,9 @@ the colour collapses toward neutral. That is a film-profile job, not a look appl
 
 ### 8.2 Main window
 
-`AdwApplicationWindow` with an `AdwOverlaySplitView` for the frames sidebar (start) and another
-for the inspector (end), the canvas between them, a header bar on top and the canvas toolbar at
-the bottom. The Scan a Roll guide docks beside the picture in a third split view.
+`AdwApplicationWindow` with a header bar across the whole window, and below it an
+`AdwOverlaySplitView` for the frames sidebar (start) and another for the inspector (end), the
+canvas between them and the canvas toolbar at the bottom. The Scan a Roll guide docks beside the picture in a third split view.
 
 - **Header bar:** at the start the sidebar toggle, the film type and **Preview** (it becomes
   **Stop** while the scanner works); the title shows the app and the roll; at the end the main

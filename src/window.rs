@@ -674,7 +674,6 @@ impl Window {
 
         // ── Toolbar view ──────────────────────────────────────────────────
         let toolbar_view = adw::ToolbarView::new();
-        toolbar_view.add_top_bar(&header);
         toolbar_view.add_top_bar(&self.build_advance_banner());
         // The Scan a Roll guide docks beside the picture, so it never needs a window of its own
         // (the compositor, not the app, decides where a Wayland window goes).
@@ -814,7 +813,12 @@ impl Window {
         outer_split.set_sidebar_width_fraction(0.18);
         outer_split.set_min_sidebar_width(180.0);
 
-        self.set_content(Some(&outer_split));
+        // Above both side panels: a header bar inside a split view gives its window buttons up
+        // to the panel beside it, and the panels have no header of their own to show them in.
+        let window_view = adw::ToolbarView::new();
+        window_view.add_top_bar(&header);
+        window_view.set_content(Some(&outer_split));
+        self.set_content(Some(&window_view));
 
         // Narrow windows (a phone, a small tile): the side panels slide over the picture
         // instead of taking room from it (HIG: adaptive down to 360 px).
