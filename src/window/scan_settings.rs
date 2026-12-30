@@ -144,6 +144,7 @@ impl Window {
                 && let Some(dpi) = scanner.recommended_dpi
             {
                 win.set_scan_dpi(dpi);
+                win.remember(|p| p.scan_dpi = dpi);
                 win.fill_resolutions();
             }
         });
@@ -302,6 +303,7 @@ impl Window {
                 }
                 imp.samples.set(s);
                 imp.long_exposure.set(l);
+                win.remember(|p| (p.samples, p.long_exposure) = (s, l));
                 win.schedule_autosave();
                 win.update_passes_rows();
                 win.update_scan_size();
@@ -333,6 +335,7 @@ impl Window {
                 roll.settings.with_ir = Some(on);
             }
             win.imp().with_ir.set(on);
+            win.remember(|p| p.scan_ir = on);
             win.schedule_autosave();
             win.update_dust_availability();
             win.update_scan_size();
@@ -348,6 +351,7 @@ impl Window {
             }
             if let Some(dpi) = win.resolutions().get(row.selected() as usize).copied() {
                 win.set_scan_dpi(dpi);
+                win.remember(|p| p.scan_dpi = dpi);
             }
         });
         self.fill_resolutions();
@@ -410,6 +414,18 @@ impl Window {
     }
 
     // ── Preferences ───────────────────────────────────────────────────────────
+
+    /// Keep a choice made in the window: the next roll, and the next start, begin with it.
+    fn remember(&self, set: impl FnOnce(&mut Prefs)) {
+        let mut prefs = self.imp().prefs.borrow_mut();
+        let before = prefs.clone();
+        set(&mut prefs);
+        if *prefs != before
+            && let Err(e) = prefs.save()
+        {
+            eprintln!("nv: could not save preferences: {e}");
+        }
+    }
 
     pub(super) fn setup_preferences(&self) {
         *self.imp().prefs.borrow_mut() = Prefs::load();

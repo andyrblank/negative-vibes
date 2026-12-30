@@ -35,6 +35,11 @@ pub(super) fn feed_image(win: &Window, value: u8) {
 #[test]
 #[ignore = "Needs a GTK display: run with xvfb-run and dbus-run-session"]
 fn edit_selection_during_scan_and_switch_rolls() {
+    // The test changes preferences: never the person's own.
+    let config = std::env::temp_dir().join(format!("nv-config-{}", glib::uuid_string_random()));
+    // SAFETY: the first thing this test does, and it is run on its own.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
+    assert!(crate::prefs::path().starts_with(&config), "the settings folder was already in use");
     adw::init().unwrap();
     let app = gtk::Application::builder().application_id("io.github.cschalle.NegativeVibes.UITest").flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.register(None::<&gio::Cancellable>).unwrap();
@@ -586,4 +591,28 @@ fn check_scanner_picker(win: &Window) {
     assert_eq!(win.scan_dpi(), 3600);
     assert_eq!(win.preview_dpi(), 900);
     assert!(win.imp().manual_advance.get() && win.imp().device_ir.get());
+    check_remembered_settings(win);
+}
+
+/// What was last chosen in the window is what the next start begins with.
+fn check_remembered_settings(win: &Window) {
+    let imp = win.imp();
+    assert_eq!(crate::prefs::Prefs::load().scan_dpi, 3600, "the recommended resolution");
+    let res = imp.scan_res_row.borrow().clone().unwrap();
+    let ir = imp.ir_row.borrow().clone().unwrap();
+    let (samples, _, _) = imp.passes_rows.borrow().clone().unwrap();
+    let (was_ir, was_samples) = (ir.is_active(), samples.value());
+    res.set_selected(1);
+    samples.set_value(2.0);
+    if ir.is_sensitive() {
+        ir.set_active(!was_ir);
+    }
+    let saved = crate::prefs::Prefs::load();
+    assert_eq!((saved.scan_dpi, saved.samples), (1800, 2));
+    if ir.is_sensitive() {
+        assert_eq!(saved.scan_ir, !was_ir);
+        ir.set_active(was_ir);
+    }
+    samples.set_value(was_samples);
+    res.set_selected(2);
 }
