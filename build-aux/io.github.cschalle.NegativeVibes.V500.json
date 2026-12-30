@@ -65,7 +65,8 @@
         }
       },
       "config-opts": [
-        "-Dprofile=development"
+        "-Dprofile=development",
+        "-Doptimized=true"
       ],
       "sources": [
         {

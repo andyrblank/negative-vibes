@@ -11,3 +11,9 @@ option(
   value: false,
   description: 'Build with the scanner portal backend (prototype); it is used when NV_SCANNER_BACKEND=portal.',
 )
+option(
+  'optimized',
+  type: 'boolean',
+  value: false,
+  description: 'Build the program at full speed with the development profile too. The default profile always is.',
+)

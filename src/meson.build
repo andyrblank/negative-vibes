@@ -3,7 +3,7 @@ cargo_options = [
   '--target-dir', meson.project_build_root() / 'cargo-target',
 ]
 
-if get_option('profile') == 'default'
+if get_option('profile') == 'default' or get_option('optimized')
   cargo_options += ['--release']
   rust_target = 'release'
 else
