@@ -75,7 +75,8 @@ SANE's other scanners. It installs beside the original Negative Vibes and does n
   [a fork of SANE](https://gitlab.com/andyrblank/backends/-/tree/epson_v500). The package builds
   the exact version named in `build-aux/modules/sane-epson-v500.json`.
 - It was written for this scanner from the USB traffic between the V500 and Epson's own software. It
-  contains none of Epson's code or firmware.
+  contains none of Epson's code or firmware. The scanner does need Epson's firmware file, which you
+  add yourself: see [step 3](#3-add-the-scanners-firmware).
 - It has been tried with one V500, on Linux Mint. Treat it as experimental. The scanner needs firmware
   1.02 or newer; the driver refuses older ones.
 - The hope is to offer it to SANE. Please do not report problems with it to SANE until then.
@@ -105,8 +106,34 @@ flatpak install --user negative-vibes-v500.flatpak
 flatpak run io.github.cschalle.NegativeVibes.Devel//v500
 ```
 
+Before the first scan, do step 3 as well.
+
 The package is on the [Releases page](https://github.com/andyrblank/negative-vibes/releases/tag/v500).
 To update, download it again and run the same `flatpak install` command.
+
+### 3. Add the scanner's firmware
+
+The V500 forgets its firmware when it is switched off, and the driver sends it again before the first
+scan. The file belongs to Epson, so it is not in this package. It is called `esfw7C.bin` and comes
+with Epson's Linux software for this scanner: look on Epson's website for the Linux driver of the
+Perfection V500 and download the *iscan* bundle for GT-X770 as `deb` package. Epson's software does
+not have to be installed.
+
+In the folder with the download:
+
+```sh
+tar -xzf iscan-gt-x770-bundle-*.x64.deb.tar.gz
+mkdir -p ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data
+dpkg-deb --fsys-tarfile iscan-gt-x770-bundle-*/plugins/iscan-plugin-gt-x770_*.deb \
+  | tar -xO ./usr/share/iscan/esfw7C.bin \
+  > ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data/esfw7C.bin
+```
+
+`dpkg-deb` exists on Debian, Ubuntu and Mint, and can be installed on most other systems. This is
+needed only once. The first scan after switching the scanner on then takes about 12 seconds longer.
+
+If the scanner is listed but opening it fails with "Operation not supported", the file is missing or
+in the wrong place.
 
 ### Building the Flatpak yourself
 
@@ -138,6 +165,8 @@ cd sane-v500
 mkdir app-config
 echo epson_v500 > app-config/dll.conf
 cp backend/epson_v500.conf app-config/
+# the scanner's firmware from Epson's software, see step 3 above
+echo "firmware /path/to/esfw7C.bin" >> app-config/epson_v500.conf
 cd ..
 
 # The app
