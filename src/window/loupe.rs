@@ -122,9 +122,11 @@ impl Window {
         let gen_cell = if hq { &imp.hq_gen } else { &imp.loupe_gen };
         gen_cell.set(gen_cell.get() + 1);
         let generation = gen_cell.get();
+        let slow = hq.then(|| self.slow_job());
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || render_block(&proxy, &params, cached, in_memory, path, (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, aperture)).await;
+            drop(slow);
             let Some(win) = weak.upgrade() else { return };
             let current = if hq { win.imp().hq_gen.get() } else { win.imp().loupe_gen.get() };
             if current != generation {

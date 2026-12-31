@@ -1005,10 +1005,16 @@ fn frontier_priority(pixels: &[f32], known: &[bool], p: usize, w: usize, h: usiz
 /// patch at once rather than each pixel on its own is what keeps the repair
 /// free of the banding a per-pixel offset leaves behind.
 ///
-/// `win` bounds the work to the mark and the film it may copy from.
-fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize, h: usize, win: (usize, usize, usize, usize), search: isize) {
+/// `win` bounds the work to the mark and the film it may copy from. `centres`
+/// is where the middle of a source patch may be in the whole picture, `(x0,
+/// y0, x1, y1)` seen from this block and inclusive.
+#[allow(clippy::too_many_arguments)]
+fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize, h: usize, win: (usize, usize, usize, usize), search: isize, centres: [isize; 4]) {
     let (wx0, wy0, wx1, wy1) = win;
     let ln = |v: f32| (v.max(1e-5) as f64).ln();
+    // The same few thousand densities are compared millions of times: the
+    // logarithms are taken once, and again only for what is filled in.
+    let mut logs: Vec<[f64; 3]> = pixels.as_chunks::<3>().0.iter().map(|px| px.map(ln)).collect();
     loop {
         // Everything that can be filled now, most promising first. Working
         // through the whole frontier in one pass, rather than re-ranking
@@ -1061,7 +1067,7 @@ fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize
             let (px, py) = ((p % w) as isize, (p / w) as isize);
 
             // What is known of this patch, as offsets, and its log density.
-            let mut target: Vec<((isize, isize), [f64; 3])> = Vec::new();
+            let mut target: Vec<(isize, [f64; 3])> = Vec::with_capacity(((2 * PATCH + 1) * (2 * PATCH + 1)) as usize);
             for dy in -PATCH..=PATCH {
                 for dx in -PATCH..=PATCH {
                     let (x, y) = (px + dx, py + dy);
@@ -1070,7 +1076,7 @@ fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize
                     }
                     let q = y as usize * w + x as usize;
                     if known[q] {
-                        target.push(((dx, dy), [ln(pixels[q * 3]), ln(pixels[q * 3 + 1]), ln(pixels[q * 3 + 2])]));
+                        target.push((dy * w as isize + dx, logs[q]));
                     }
                 }
             }
@@ -1089,28 +1095,29 @@ fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize
 
             // The nearby patch of film whose shape best matches this one.
             let mut pick: Option<(f64, usize)> = None;
-            let (sy0, sy1) = ((py - search).max(PATCH), (py + search).min(h as isize - 1 - PATCH));
-            let (sx0, sx1) = ((px - search).max(PATCH), (px + search).min(w as isize - 1 - PATCH));
+            let (sy0, sy1) = ((py - search).max(centres[1]), (py + search).min(centres[3]));
+            let (sx0, sx1) = ((px - search).max(centres[0]), (px + search).min(centres[2]));
             let consider = |sx: isize, sy: isize, pick: &mut Option<(f64, usize)>| {
                 // Whole patches only, so what is copied is real film and
                 // never a place's own fill finding its way back to it.
                 if !whole(sx, sy) {
                     return;
                 }
+                let at = sy * w as isize + sx;
                 let mut cand = [0f64; 3];
-                for ((dx, dy), _) in &target {
-                    let q = (sy + dy) as usize * w + (sx + dx) as usize;
+                for (d, _) in &target {
+                    let v = &logs[(at + d) as usize];
                     for c in 0..3 {
-                        cand[c] += ln(pixels[q * 3 + c]);
+                        cand[c] += v[c];
                     }
                 }
                 let cmean = cand.map(|t| t / target.len() as f64);
                 let cap = pick.map_or(f64::MAX, |(b, _)| b);
                 let mut ssd = 0f64;
-                for ((dx, dy), tv) in &target {
-                    let q = (sy + dy) as usize * w + (sx + dx) as usize;
+                for (d, tv) in &target {
+                    let v = &logs[(at + d) as usize];
                     for c in 0..3 {
-                        let d = (tv[c] - tmean[c]) - (ln(pixels[q * 3 + c]) - cmean[c]);
+                        let d = (tv[c] - tmean[c]) - (v[c] - cmean[c]);
                         ssd += d * d;
                     }
                     if ssd >= cap {
@@ -1148,10 +1155,10 @@ fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize
             // each pixel on its own is what left the old repair banded.
             let (qx, qy) = ((q % w) as isize, (q / w) as isize);
             let mut off = [0f64; 3];
-            for ((dx, dy), tv) in &target {
-                let r = (qy + dy) as usize * w + (qx + dx) as usize;
+            for (d, tv) in &target {
+                let v = &logs[(q as isize + d) as usize];
                 for c in 0..3 {
-                    off[c] += tv[c] - ln(pixels[r * 3 + c]);
+                    off[c] += tv[c] - v[c];
                 }
             }
             let off = off.map(|t| t / target.len() as f64);
@@ -1167,7 +1174,8 @@ fn exemplar_fill(pixels: &mut [f32], known: &mut [bool], fill: &[bool], w: usize
                     }
                     let r = (qy + dy) as usize * w + (qx + dx) as usize;
                     for c in 0..3 {
-                        pixels[t * 3 + c] = (ln(pixels[r * 3 + c]) + off[c]).exp() as f32;
+                        pixels[t * 3 + c] = (logs[r][c] + off[c]).exp() as f32;
+                        logs[t][c] = ln(pixels[t * 3 + c]);
                     }
                     known[t] = true;
                     progressed = true;
@@ -1277,6 +1285,86 @@ fn grain_fill(pixels: &mut [f32], mask: &[u8], part: &mut [usize], w: usize, h: 
     }
 }
 
+/// What one small mark's repair works on.
+struct FillJob {
+    /// The mark and the film it may copy from: `(x0, y0, x1, y1)`.
+    win: (usize, usize, usize, usize),
+    /// `win` and everything outside it that the repair can read or write.
+    block: (usize, usize, usize, usize),
+    search: isize,
+}
+
+impl FillJob {
+    fn new(part: &[usize], w: usize, h: usize) -> Self {
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+        for &p in part {
+            let (x, y) = (p % w, p / w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        // Look as far as the mark is wide, within reason: far enough to find
+        // film that matches, near enough that it is still the same picture.
+        let extent = (x1 - x0).max(y1 - y0) as isize;
+        let search = (extent + 20).clamp(16, 80);
+        let grown = |(x0, y0, x1, y1): (usize, usize, usize, usize), by: usize| (x0.saturating_sub(by), y0.saturating_sub(by), (x1 + by).min(w), (y1 + by).min(h));
+        let win = grown((x0, y0, x1 + 1, y1 + 1), (search + PATCH) as usize);
+        // A neighbouring mark at the window's edge is filled too, and its patch
+        // reaches past the window, with one more pixel for the edge strength.
+        Self { win, block: grown(win, PATCH as usize + 1), search }
+    }
+
+    /// Repair a copy of the block. Returns the pixels that were filled.
+    fn run(&self, pixels: &[f32], known: &[bool], fill: &[bool], w: usize, h: usize) -> Vec<(usize, [f32; 3])> {
+        let ((wx0, wy0, wx1, wy1), (x0, y0, x1, y1)) = (self.win, self.block);
+        if !(wy0..wy1).any(|y| (y * w + wx0..y * w + wx1).any(|p| fill[p] && !known[p])) {
+            return Vec::new(); // done along with a neighbour
+        }
+        let (bw, bh) = (x1 - x0, y1 - y0);
+        let rows = || (y0..y1).map(|y| y * w + x0..y * w + x1);
+        let mut px: Vec<f32> = rows().flat_map(|r| &pixels[r.start * 3..r.end * 3]).copied().collect();
+        let before: Vec<bool> = rows().flat_map(|r| &known[r]).copied().collect();
+        let fill: Vec<bool> = rows().flat_map(|r| &fill[r]).copied().collect();
+        let mut now = before.clone();
+        let centres = [PATCH - x0 as isize, PATCH - y0 as isize, w as isize - 1 - PATCH - x0 as isize, h as isize - 1 - PATCH - y0 as isize];
+        exemplar_fill(&mut px, &mut now, &fill, bw, bh, (wx0 - x0, wy0 - y0, wx1 - x0, wy1 - y0), self.search, centres);
+        (0..bw * bh).filter(|&i| now[i] && !before[i]).map(|i| ((y0 + i / bw) * w + x0 + i % bw, [px[i * 3], px[i * 3 + 1], px[i * 3 + 2]])).collect()
+    }
+}
+
+/// Repair the small marks, each from the film around it.
+///
+/// A repair sees what earlier ones filled in near it, so marks whose blocks
+/// overlap are done in their order. Those that do not overlap cannot affect
+/// each other and are done side by side: the picture is the same, sooner.
+fn fill_small(pixels: &mut [f32], known: &mut [bool], fill: &[bool], parts: &[Vec<usize>], w: usize, h: usize) {
+    const CELL: usize = 16;
+    let cells_wide = w.div_ceil(CELL);
+    // The round after which each part of the picture is next free.
+    let mut free = vec![0usize; cells_wide * h.div_ceil(CELL)];
+    let mut rounds: Vec<Vec<FillJob>> = Vec::new();
+    for part in parts {
+        let job = FillJob::new(part, w, h);
+        let (x0, y0, x1, y1) = job.block;
+        let cells = || (y0 / CELL..y1.div_ceil(CELL)).flat_map(|cy| (x0 / CELL..x1.div_ceil(CELL)).map(move |cx| cy * cells_wide + cx));
+        let round = cells().map(|c| free[c]).max().unwrap_or(0);
+        cells().for_each(|c| free[c] = round + 1);
+        if rounds.len() <= round {
+            rounds.push(Vec::new());
+        }
+        rounds[round].push(job);
+    }
+    for jobs in rounds {
+        for filled in crate::par::map_items(&jobs, |job| job.run(pixels, known, fill, w, h)) {
+            for (p, px) in filled {
+                pixels[p * 3..p * 3 + 3].copy_from_slice(&px);
+                known[p] = true;
+            }
+        }
+    }
+}
+
 /// Fill small defects with matching patches and larger ones with grain
 /// sampled from the original film over an interpolated base.
 pub fn repair(pixels: &mut [f32], mask: &[u8], w: usize, h: usize) {
@@ -1292,23 +1380,7 @@ pub fn repair(pixels: &mut [f32], mask: &[u8], w: usize, h: usize) {
             fill[p] = false;
         }
     }
-    for part in small {
-        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
-        for &p in &part {
-            let (x, y) = (p % w, p / w);
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
-        // Look as far as the mark is wide, within reason: far enough to find
-        // film that matches, near enough that it is still the same picture.
-        let extent = (x1 - x0).max(y1 - y0) as isize;
-        let search = (extent + 20).clamp(16, 80);
-        let pad = (search + PATCH) as usize;
-        let win = (x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad + 1).min(w), (y1 + pad + 1).min(h));
-        exemplar_fill(pixels, &mut known, &fill, w, h, win, search);
-    }
+    fill_small(pixels, &mut known, &fill, &small, w, h);
     for part in &large {
         for &p in part {
             fill[p] = true;
@@ -2027,5 +2099,30 @@ mod tests {
         };
         assert_eq!(hit(&DustParams::default()), 2, "aligned detection missed the dust");
         assert!(hit(&DustParams { align: false, ..Default::default() }) < 2, "misaligned detection should lose it");
+    }
+
+    /// Marks are repaired side by side where they cannot affect each other.
+    /// Many close together, some at the edges, must come out as they do one by one.
+    #[test]
+    fn repairing_side_by_side_gives_the_same_picture_as_one_by_one() {
+        let (w, h) = (420, 300);
+        let mut px: Vec<f32> = (0..w * h * 3).map(|i| (0.3 + 0.2 * ((i / 3 % w) as f32 / 40.0).sin() + 0.03 * noise(i)).max(0.01)).collect();
+        let mut mask = vec![0u8; w * h];
+        for k in 0..260usize {
+            let (x, y) = (k * 7919 % w, k * 104_729 % h);
+            for d in 0..3 + k % 6 {
+                mask[(y + d / 2).min(h - 1) * w + (x + d).min(w - 1)] = 1;
+            }
+        }
+        for (i, m) in mask.iter().enumerate() {
+            if *m != 0 {
+                px[i * 3..i * 3 + 3].fill(0.02);
+            }
+        }
+        let mut one_by_one = px.clone();
+        crate::par::as_worker(|| repair(&mut one_by_one, &mask, w, h));
+        repair(&mut px, &mask, w, h);
+        assert!(px == one_by_one);
+        assert!(mask.iter().enumerate().all(|(i, m)| *m == 0 || px[i * 3] > 0.05), "every mark is filled");
     }
 }

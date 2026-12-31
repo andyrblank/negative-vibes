@@ -55,6 +55,13 @@ impl ScanButton {
 /// Events sent from the worker thread back to the UI thread.
 #[derive(Debug)]
 pub enum ScanEvent {
+    /// Looking for scanners has begun. A `DeviceList` or an `Error` ends it.
+    Probing,
+
+    /// Opening this scanner, by display name, to ask what it can do. One that was just switched on
+    /// can take many seconds: some are first sent their firmware.
+    OpeningScanner(String),
+
     /// A new device list (result of Probe or reconnect attempt).
     DeviceList(Vec<DeviceCapabilities>),
 

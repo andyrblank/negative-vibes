@@ -2509,3 +2509,18 @@ msgstr "Escanear {n} fotogramas"
 
 msgid "Scan every box that is not scanned yet (Ctrl+Shift+Return)"
 msgstr "Escanear todos los recuadros pendientes (Ctrl+Mayús+Intro)"
+
+msgid "Getting the Scanner Ready"
+msgstr "Preparando el escáner"
+
+msgid "Looking for Scanners…"
+msgstr "Buscando escáneres…"
+
+msgid "This usually takes a few seconds."
+msgstr "Suele tardar unos segundos."
+
+msgid "Updating the picture. Please wait…"
+msgstr "Actualizando la imagen. Espere…"
+
+msgid "{name} is starting. Just after it was switched on, this can take about 15 seconds."
+msgstr "{name} se está iniciando. Recién encendido, puede tardar unos 15 segundos."

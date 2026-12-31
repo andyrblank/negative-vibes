@@ -206,31 +206,33 @@ pub fn apply(toned: &mut [f32], p: &ColourParams) {
     let wheel_on = p.wheel.iter().any(|w| *w != [0.0; 2]);
     let selective_on = !p.selective_is_neutral();
 
-    for px in toned.chunks_exact_mut(3) {
-        let mut e = [encode(px[0]), encode(px[1]), encode(px[2])];
-        if wheel_on {
+    crate::par::each_pixels(toned, |toned| {
+        for px in toned.chunks_exact_mut(3) {
+            let mut e = [encode(px[0]), encode(px[1]), encode(px[2])];
+            if wheel_on {
+                let l = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
+                let w = region_weights(l);
+                for c in 0..3 {
+                    e[c] += w[0] * pushes[0][c] + w[1] * pushes[1][c] + w[2] * pushes[2][c];
+                }
+            }
+            if selective_on {
+                e = selective(e, &p.selective);
+            }
             let l = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
-            let w = region_weights(l);
+            let mut gain = sat;
+            if acr > 0.0 {
+                // How dull the pixel is: little spread between its channels. Dull
+                // colours get the lift, vivid ones almost none.
+                let chroma = e[0].max(e[1]).max(e[2]) - e[0].min(e[1]).min(e[2]);
+                let dull = (1.0 - (chroma / 0.5).min(1.0)).powi(2);
+                gain *= 1.0 + acr * 1.2 * dull;
+            }
             for c in 0..3 {
-                e[c] += w[0] * pushes[0][c] + w[1] * pushes[1][c] + w[2] * pushes[2][c];
+                px[c] = decode(l + (e[c] - l) * gain);
             }
         }
-        if selective_on {
-            e = selective(e, &p.selective);
-        }
-        let l = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
-        let mut gain = sat;
-        if acr > 0.0 {
-            // How dull the pixel is: little spread between its channels. Dull
-            // colours get the lift, vivid ones almost none.
-            let chroma = e[0].max(e[1]).max(e[2]) - e[0].min(e[1]).min(e[2]);
-            let dull = (1.0 - (chroma / 0.5).min(1.0)).powi(2);
-            gain *= 1.0 + acr * 1.2 * dull;
-        }
-        for c in 0..3 {
-            px[c] = decode(l + (e[c] - l) * gain);
-        }
-    }
+    });
 }
 
 /// Collapse a picture to grey with channel weights, on linear light.

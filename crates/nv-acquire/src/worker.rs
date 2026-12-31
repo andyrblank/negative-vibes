@@ -375,6 +375,7 @@ pub fn make_backend() -> Result<Box<dyn ScannerBackend>, String> {
 }
 
 fn do_probe(session: &dyn ScannerBackend, quirks: &Quirks, evt_tx: &Sender<ScanEvent>) {
+    let _ = evt_tx.send_blocking(ScanEvent::Probing);
     let devices = match session.get_devices(true) {
         Ok(d) => d,
         Err(e) => {
@@ -406,11 +407,13 @@ fn do_probe(session: &dyn ScannerBackend, quirks: &Quirks, evt_tx: &Sender<ScanE
             continue;
         }
 
+        let title = format!("{} {}", dev.vendor, dev.model).trim().to_owned();
+        let _ = evt_tx.send_blocking(ScanEvent::OpeningScanner(title.clone()));
         let handle = match session.open(&dev.name) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("nv-acquire: could not open {}: {e}", dev.name);
-                unreachable.push(format!("{} {}", dev.vendor, dev.model).trim().to_owned());
+                unreachable.push(title);
                 continue;
             }
         };
@@ -420,7 +423,7 @@ fn do_probe(session: &dyn ScannerBackend, quirks: &Quirks, evt_tx: &Sender<ScanE
             Ok(caps) => caps_list.push(caps),
             Err(e) => {
                 eprintln!("nv-acquire: capability detect failed for {}: {e}", dev.name);
-                unreachable.push(format!("{} {}", dev.vendor, dev.model).trim().to_owned());
+                unreachable.push(title);
             }
         }
         // handle is dropped here → sane_close

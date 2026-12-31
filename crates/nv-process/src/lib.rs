@@ -14,6 +14,7 @@ pub mod dust;
 pub mod histogram;
 pub mod input;
 pub mod orient;
+pub(crate) mod par;
 pub mod params;
 pub mod proxy;
 pub mod settings;
@@ -96,11 +97,8 @@ impl RenderCache {
     }
 }
 
-/// [`render_detailed`] through a [`RenderCache`].
-pub fn render_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> Rendered {
-    if proxy.is_empty() {
-        return Rendered { rgb: Vec::new(), levels: [0; 256] };
-    }
+/// The converted picture, from the cache when nothing stage 4 reads has changed.
+fn converted(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> std::sync::Arc<Converted> {
     let key = ConvKey {
         proxy: proxy.id,
         image_type: params.image_type,
@@ -110,25 +108,38 @@ pub fn render_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache)
         deconv: params.deconv,
         input: params.input.clone(),
     };
-    let converted = {
-        let mut last = cache.last.lock().unwrap_or_else(|e| e.into_inner());
-        match last.as_ref() {
-            Some((k, c)) if *k == key => c.clone(),
-            _ => {
-                cache.conversions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let (pixels, mask) = convert_stage(proxy, params);
-                let c = std::sync::Arc::new(Converted { pixels, mask });
-                *last = Some((key, c.clone()));
-                c
-            }
+    let mut last = cache.last.lock().unwrap_or_else(|e| e.into_inner());
+    match last.as_ref() {
+        Some((k, c)) if *k == key => c.clone(),
+        _ => {
+            cache.conversions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (pixels, mask) = convert_stage(proxy, params);
+            let c = std::sync::Arc::new(Converted { pixels, mask });
+            *last = Some((key, c.clone()));
+            c
         }
-    };
+    }
+}
+
+/// [`render_detailed`] through a [`RenderCache`].
+pub fn render_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> Rendered {
+    if proxy.is_empty() {
+        return Rendered { rgb: Vec::new(), levels: [0; 256] };
+    }
+    let converted = converted(proxy, params, cache);
 
     let mut levels = [0u32; 256];
     let b = params.tone.balance;
-    for px in converted.pixels.chunks_exact(3) {
-        let l = (0.2126 * px[0] * b[0] + 0.7152 * px[1] * b[1] + 0.0722 * px[2] * b[2]).clamp(0.0, 1.0);
-        levels[((l.powf(1.0 / 2.2) * 255.0 + 0.5) as usize).min(255)] += 1;
+    let parts = par::map_pixels(&converted.pixels, |pixels| {
+        let mut levels = [0u32; 256];
+        for px in pixels.chunks_exact(3) {
+            let l = (0.2126 * px[0] * b[0] + 0.7152 * px[1] * b[1] + 0.0722 * px[2] * b[2]).clamp(0.0, 1.0);
+            levels[((l.powf(1.0 / 2.2) * 255.0 + 0.5) as usize).min(255)] += 1;
+        }
+        levels
+    });
+    for part in parts {
+        levels.iter_mut().zip(part).for_each(|(sum, n)| *sum += n);
     }
 
     let mut toned = tone::apply_tone(&converted.pixels, &params.tone);
@@ -228,9 +239,25 @@ pub fn auto_tone(proxy: &Proxy, params: &ProcessParams) -> ToneParams {
     if proxy.is_empty() {
         return params.tone.clone();
     }
-    let neutral = ProcessParams { tone: ToneParams::default(), ..params.clone() };
-    let converted = convert(proxy, &neutral);
-    let t = tone::auto_tone(&converted, proxy.width, proxy.height, params.conversion.region.or(Some([0.0, 0.0, 1.0, 1.0])), AUTO_LEVELS_LOW, AUTO_LEVELS_HIGH, params.tone.balance);
+    auto_tone_cached(proxy, params, &RenderCache::default())
+}
+
+/// [`auto_tone`] through a [`RenderCache`]: the conversion on the canvas is
+/// the one to measure, and making it again can take seconds.
+pub fn auto_tone_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> ToneParams {
+    if proxy.is_empty() {
+        return params.tone.clone();
+    }
+    let converted = converted(proxy, params, cache);
+    let t = tone::auto_tone(
+        &converted.pixels,
+        proxy.width,
+        proxy.height,
+        params.conversion.region.or(Some([0.0, 0.0, 1.0, 1.0])),
+        AUTO_LEVELS_LOW,
+        AUTO_LEVELS_HIGH,
+        params.tone.balance,
+    );
     ToneParams { contrast: params.tone.contrast, ..t }
 }
 
@@ -421,7 +448,13 @@ pub(crate) fn encode_output(pixels: &[f32], greyscale: bool) -> Vec<u8> {
     } else {
         pixels
     };
-    pixels.iter().map(|v| (srgb_oetf(*v) * 255.0 + 0.5) as u8).collect()
+    let mut out = vec![0u8; pixels.len()];
+    par::zip_pixels(&mut out, pixels, |out, pixels| {
+        for (o, v) in out.iter_mut().zip(pixels) {
+            *o = (srgb_oetf(*v) * 255.0 + 0.5) as u8;
+        }
+    });
+    out
 }
 
 /// Build default ProcessParams for a given film profile.
@@ -483,7 +516,15 @@ pub fn sample_converted(proxy: &Proxy, params: &ProcessParams, fx: f64, fy: f64,
     if proxy.is_empty() {
         return None;
     }
-    sample(&convert(proxy, params), proxy.width, proxy.height, fx, fy, radius)
+    sample_converted_cached(proxy, params, &RenderCache::default(), fx, fy, radius)
+}
+
+/// [`sample_converted`] through a [`RenderCache`].
+pub fn sample_converted_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache, fx: f64, fy: f64, radius: usize) -> Option<[f32; 3]> {
+    if proxy.is_empty() {
+        return None;
+    }
+    sample(&converted(proxy, params, cache).pixels, proxy.width, proxy.height, fx, fy, radius)
 }
 
 fn sample(px: &[f32], w: usize, h: usize, fx: f64, fy: f64, radius: usize) -> Option<[f32; 3]> {

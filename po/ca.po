@@ -2509,3 +2509,18 @@ msgstr "Escaneja {n} fotogrames"
 
 msgid "Scan every box that is not scanned yet (Ctrl+Shift+Return)"
 msgstr "Escaneja tots els requadres pendents (Ctrl+Maj+Retorn)"
+
+msgid "Getting the Scanner Ready"
+msgstr "S’està preparant l’escàner"
+
+msgid "Looking for Scanners…"
+msgstr "S’estan cercant escàners…"
+
+msgid "This usually takes a few seconds."
+msgstr "Sol trigar uns segons."
+
+msgid "Updating the picture. Please wait…"
+msgstr "S’està actualitzant la imatge. Espereu…"
+
+msgid "{name} is starting. Just after it was switched on, this can take about 15 seconds."
+msgstr "{name} s’està iniciant. Acabat d’encendre, pot trigar uns 15 segons."

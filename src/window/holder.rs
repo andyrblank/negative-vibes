@@ -670,13 +670,6 @@ impl Window {
         if let Some(b) = imp.add_frame_btn.borrow().as_ref() {
             b.set_label(if multi { tr("Add Box") } else { tr("Add Frame") });
         }
-        if let Some(a) = imp.frame_overlay.borrow().as_ref() {
-            a.set_tooltip_text(Some(if multi {
-                tr("Drag around a negative to add a box; right-click a box to remove it")
-            } else {
-                tr("Drag to choose the area to scan; right-click to scan the whole window")
-            }));
-        }
         if !multi && let Some(b) = imp.scan_btn.borrow().as_ref() {
             b.set_label(tr("Scan"));
             b.set_action_name(Some("win.scan-selected"));

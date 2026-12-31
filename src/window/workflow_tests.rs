@@ -187,6 +187,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
     check_matching_selected_frames(&win);
     check_shared_raw(&win);
     check_window_buttons(&win);
+    check_scanner_search(&win);
     check_scanner_picker(&win);
     // Two actual Plustek negatives supplied with the project, in a fresh
     // named roll. This also covers importing into a just-created directory.
@@ -204,6 +205,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
     assert!(imp.last_rgb.borrow().2.len() > 300_000);
     check_inspector_halves(&win);
     snapshot(&win, "tulipes");
+    check_canvas_help(&win);
     check_dust_pair_export(&win);
     super::batch::check_advance_buttons(&win);
     check_infrared_guard(&win);
@@ -737,7 +739,7 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
         feed_image(win, 40 + i as u8);
         if n == 1 {
             wait_for(|| !imp.render_busy.get());
-    snapshot(win, "holder-scanning");
+            snapshot(win, "holder-scanning");
         }
         win.handle_scan_event(ScanEvent::ScanDone);
         wait_for(|| imp.scan_target.get() != Some(i));
@@ -861,6 +863,65 @@ fn check_shared_raw(win: &Window) {
     assert!(win.frame_source(copy).is_none());
     assert!(original.is_file());
     assert_eq!(win.frame_source(1).unwrap().path, original);
+}
+
+/// While a scanner is looked for or getting ready there is nothing to choose.
+fn check_scanner_search(win: &Window) {
+    let page = || win.imp().no_scanner_page.borrow().clone().unwrap();
+    let shown = |title: &str, choose: bool, again: bool| {
+        let (p, try_again, choose_btn) = page();
+        assert_eq!(p.title(), tr(title));
+        assert_eq!((choose_btn.get_visible(), try_again.get_visible()), (choose, again), "{title}");
+        assert_eq!(win.imp().scanner_spinner.borrow().as_ref().unwrap().is_spinning(), !choose);
+    };
+    win.handle_scan_event(ScanEvent::Probing);
+    shown("Looking for Scanners…", false, false);
+    win.handle_scan_event(ScanEvent::OpeningScanner("Epson Perfection V500 Photo".into()));
+    shown("Getting the Scanner Ready", false, false);
+    assert!(page().0.description().unwrap().contains("Epson Perfection V500 Photo"));
+    win.handle_scan_event(ScanEvent::Unreachable(vec!["Epson Perfection V500 Photo".into()]));
+    win.handle_scan_event(ScanEvent::DeviceList(vec![]));
+    shown("Scanner Not Responding", true, true);
+    win.handle_scan_event(ScanEvent::Probing);
+    win.handle_scan_event(ScanEvent::DeviceList(vec![]));
+    shown("Choose a Scanner", true, false);
+    win.handle_scan_event(ScanEvent::Probing);
+    win.handle_scan_event(ScanEvent::Error("sane_get_devices: test".into()));
+    shown("Choose a Scanner", true, false);
+}
+
+/// The pointer says what it does here, the pipettes measure in the background,
+/// and only a slow job asks to wait.
+fn check_canvas_help(win: &Window) {
+    use imp::CanvasTool;
+    let imp = win.imp();
+    wait_for(|| win.has_image() && !imp.render_busy.get() && imp.proxy.borrow().is_some());
+    let ready = imp.preview_ready.replace(false);
+    assert_eq!(win.canvas_tip(), None, "a finished scan has no area to choose");
+    win.set_canvas_tool(CanvasTool::White);
+    assert_eq!(win.canvas_tip(), Some(tool_tip(CanvasTool::White)));
+
+    let before = imp.proc_params.borrow().clone().unwrap();
+    let converted = imp.render_cache.conversions();
+    win.pick_pixel(CanvasTool::White, 0.5, 0.5);
+    assert_eq!(imp.canvas_tool.get(), CanvasTool::Frame);
+    assert_eq!(imp.proc_params.borrow().as_ref(), Some(&before), "the window waited for the measurement");
+    wait_for(|| imp.proc_params.borrow().as_ref().unwrap().tone != before.tone);
+    wait_for(|| !imp.render_busy.get());
+    assert_eq!(imp.render_cache.conversions(), converted, "the picture was converted again to read one place");
+    win.commit_params(before);
+    imp.preview_ready.set(true);
+    assert!(win.canvas_tip().is_some());
+    imp.preview_ready.set(ready);
+
+    let waiting = || imp.wait_box.borrow().as_ref().unwrap().get_visible();
+    drop(win.slow_job());
+    let job = win.slow_job();
+    assert!(!waiting());
+    wait_for(waiting);
+    snapshot(win, "please-wait");
+    drop(job);
+    assert!(!waiting() && imp.slow_jobs.get() == 0);
 }
 
 fn check_scanner_picker(win: &Window) {

@@ -17,6 +17,12 @@ pub(crate) mod imp {
         pub frame_list: RefCell<Option<gtk::ListBox>>,
         pub notification: RefCell<Option<adw::Toast>>,
         pub loading_picture: RefCell<Option<gtk::Spinner>>,
+        /// "Please wait" over the picture, and how many slow jobs it is up for.
+        pub wait_box: RefCell<Option<gtk::Box>>,
+        pub slow_jobs: Cell<u32>,
+        /// Turns on the page without a scanner while one is looked for.
+        pub scanner_spinner: RefCell<Option<gtk::Spinner>>,
+        pub searching: Cell<bool>,
         pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
         pub roll_label: RefCell<Option<gtk::Label>>,
         pub header_title: RefCell<Option<gtk::Label>>,
@@ -415,6 +421,20 @@ glib::wrapper! {
         @implements gio::ActionGroup, gio::ActionMap;
 }
 
+/// What each canvas tool does, for its button and for the picture under it.
+fn tool_tip(tool: imp::CanvasTool) -> &'static str {
+    match tool {
+        imp::CanvasTool::Frame => tr("Draw the area to scan; drag its edges to resize, Shift keeps the shape"),
+        imp::CanvasTool::FilmBase => tr("Pick the film base: click unexposed film (the rebate)"),
+        imp::CanvasTool::Black => tr("Pick black: click the darkest part that should be black"),
+        imp::CanvasTool::Grey => tr("Pick grey: click something that should be neutral"),
+        imp::CanvasTool::White => tr("Pick white: click the brightest part that should be white"),
+        imp::CanvasTool::Protect => tr("Paint where dust removal must leave the picture alone"),
+        imp::CanvasTool::Heal => tr("Paint where dust removal must repair"),
+        imp::CanvasTool::Unmask => tr("Paint over a mask stroke to remove it"),
+    }
+}
+
 impl Window {
     pub fn new(app: &gtk::Application) -> Self {
         glib::Object::builder().property("application", app).build()
@@ -577,17 +597,17 @@ impl Window {
         let tools = gtk::Popover::builder().child(&tool_box).build();
         let tool_menu = gtk::MenuButton::builder().popover(&tools).label(tr("Frame")).tooltip_text(tr("Canvas tools")).build();
         let mut tool_buttons: Vec<(imp::CanvasTool, gtk::ToggleButton)> = Vec::new();
-        for (tool, label, tip) in [
-            (imp::CanvasTool::Frame, tr("Frame"), tr("Draw the area to scan; drag its edges to resize, Shift keeps the shape")),
-            (imp::CanvasTool::FilmBase, tr("Base"), tr("Pick the film base: click unexposed film (the rebate)")),
-            (imp::CanvasTool::Black, tr("Black"), tr("Pick black: click the darkest part that should be black")),
-            (imp::CanvasTool::Grey, tr("Grey"), tr("Pick grey: click something that should be neutral")),
-            (imp::CanvasTool::White, tr("White"), tr("Pick white: click the brightest part that should be white")),
-            (imp::CanvasTool::Protect, tr("Protect"), tr("Paint where dust removal must leave the picture alone")),
-            (imp::CanvasTool::Heal, tr("Heal"), tr("Paint where dust removal must repair")),
-            (imp::CanvasTool::Unmask, tr("Unmask"), tr("Paint over a mask stroke to remove it")),
+        for (tool, label) in [
+            (imp::CanvasTool::Frame, tr("Frame")),
+            (imp::CanvasTool::FilmBase, tr("Base")),
+            (imp::CanvasTool::Black, tr("Black")),
+            (imp::CanvasTool::Grey, tr("Grey")),
+            (imp::CanvasTool::White, tr("White")),
+            (imp::CanvasTool::Protect, tr("Protect")),
+            (imp::CanvasTool::Heal, tr("Heal")),
+            (imp::CanvasTool::Unmask, tr("Unmask")),
         ] {
-            let b = gtk::ToggleButton::builder().label(label).tooltip_text(tip).active(tool == imp::CanvasTool::Frame).build();
+            let b = gtk::ToggleButton::builder().label(label).tooltip_text(tool_tip(tool)).active(tool == imp::CanvasTool::Frame).build();
             if let Some((_, first)) = tool_buttons.first() {
                 b.set_group(Some(first));
             }
@@ -623,6 +643,8 @@ impl Window {
         let open_roll = gtk::Button::builder().label(tr("Open Roll…")).css_classes(["pill"]).build();
         let without_label = gtk::Label::builder().label(tr("Without a scanner")).css_classes(["dim-label"]).margin_top(12).build();
         let btn_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).halign(gtk::Align::Center).build();
+        let scanner_spinner = gtk::Spinner::builder().width_request(32).height_request(32).margin_bottom(12).build();
+        btn_box.append(&scanner_spinner);
         btn_box.append(&try_again);
         btn_box.append(&choose_scanner);
         btn_box.append(&without_label);
@@ -630,7 +652,9 @@ impl Window {
         btn_box.append(&open_roll);
         no_scanner.set_child(Some(&btn_box));
         *self.imp().no_scanner_page.borrow_mut() = Some((no_scanner.clone(), try_again.clone(), choose_scanner.clone()));
-        self.show_no_scanner(&[]);
+        *self.imp().scanner_spinner.borrow_mut() = Some(scanner_spinner);
+        // Not "choose one" yet: the app starts by looking for itself.
+        self.show_scanner_search(None);
 
         let insert_page = adw::StatusPage::new();
         insert_page.add_css_class("compact");
@@ -655,8 +679,7 @@ impl Window {
         insert_page.set_child(Some(&insert_box));
 
         let canvas_picture = gtk::Picture::builder().hexpand(true).vexpand(true).content_fit(gtk::ContentFit::Contain).build();
-        let frame_overlay =
-            gtk::DrawingArea::builder().hexpand(true).vexpand(true).tooltip_text(tr("Drag to choose the area to scan; right-click to scan the whole window")).build();
+        let frame_overlay = gtk::DrawingArea::builder().hexpand(true).vexpand(true).has_tooltip(true).build();
         frame_overlay.set_cursor_from_name(Some("crosshair"));
         let canvas_overlay = gtk::Overlay::new();
         canvas_overlay.set_child(Some(&canvas_picture));
@@ -673,6 +696,7 @@ impl Window {
         viewport_overlay.add_overlay(&loupe);
         let loading = gtk::Spinner::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).width_request(36).height_request(36).can_target(false).build();
         viewport_overlay.add_overlay(&loading);
+        viewport_overlay.add_overlay(&self.build_wait_box());
         self.imp().loading_picture.replace(Some(loading));
         viewport_overlay.set_vexpand(true);
         *self.imp().loupe_frame.borrow_mut() = Some(loupe);
@@ -2028,12 +2052,36 @@ impl Window {
 
     /// Auto levels (F§5.1) from the picture on the canvas.
     fn auto_levels(&self) {
-        let (Some(proxy), Some(mut params)) = (self.imp().proxy.borrow().clone(), self.imp().proc_params.borrow().clone()) else {
+        if self.imp().proxy.borrow().is_none() || self.imp().proc_params.borrow().is_none() {
             self.show_toast(tr("Open or preview a frame first"));
             return;
-        };
-        params.tone = nv_process::auto_tone(&proxy, &params);
-        self.commit_params(params);
+        }
+        self.set_measured_tone(|proxy, params, cache| Some(nv_process::auto_tone_cached(proxy, params, cache)));
+    }
+
+    /// Set the tone from what `measure` finds in the picture on the canvas.
+    ///
+    /// Measuring needs the converted picture. Removing the dust and converting
+    /// a frame can take seconds, so it is taken from the canvas's own render
+    /// where possible, and never made on the thread that draws the window.
+    fn set_measured_tone(&self, measure: impl FnOnce(&nv_process::Proxy, &ProcessParams, &nv_process::RenderCache) -> Option<ToneParams> + Send + 'static) {
+        let imp = self.imp();
+        let (Some(proxy), Some(params)) = (imp.proxy.borrow().clone(), imp.proc_params.borrow().clone()) else { return };
+        let cache = imp.render_cache.clone();
+        let measured = proxy.clone();
+        let weak = self.downgrade();
+        glib::MainContext::default().spawn_local(async move {
+            let slow = weak.upgrade().map(|win| win.slow_job());
+            let tone = gio::spawn_blocking(move || measure(&measured, &params, &cache)).await;
+            drop(slow);
+            let (Some(win), Ok(Some(tone))) = (weak.upgrade(), tone) else { return };
+            // Another picture was opened in the meantime: this is not its tone.
+            if !win.imp().proxy.borrow().as_ref().is_some_and(|p| std::sync::Arc::ptr_eq(p, &proxy)) {
+                return;
+            }
+            let Some(now) = win.imp().proc_params.borrow().clone() else { return };
+            win.commit_params(ProcessParams { tone, ..now });
+        });
     }
 
     /// Apply a pipette at `(fx, fy)` (fractions of the picture) and go back
@@ -2041,34 +2089,39 @@ impl Window {
     /// the canvas is more likely to be a mistake than a second pick.
     fn pick_pixel(&self, tool: imp::CanvasTool, fx: f64, fy: f64) {
         use imp::CanvasTool;
-        let (Some(proxy), Some(mut params)) = (self.imp().proxy.borrow().clone(), self.imp().proc_params.borrow().clone()) else { return };
         const RADIUS: usize = 3; // a 7 × 7 proxy-pixel patch, to average out grain
 
-        let ok = match tool {
-            CanvasTool::Frame | CanvasTool::Protect | CanvasTool::Heal | CanvasTool::Unmask => false,
-            CanvasTool::FilmBase => match nv_process::sample_proxy(&proxy, fx, fy, RADIUS) {
-                Some(base) => {
+        match tool {
+            CanvasTool::Frame | CanvasTool::Protect | CanvasTool::Heal | CanvasTool::Unmask => {}
+            CanvasTool::FilmBase => {
+                let (Some(proxy), Some(mut params)) = (self.imp().proxy.borrow().clone(), self.imp().proc_params.borrow().clone()) else { return };
+                if let Some(base) = nv_process::sample_proxy(&proxy, fx, fy, RADIUS) {
                     params.conversion.film_base = Some(base);
-                    true
+                    self.commit_params(params);
                 }
-                None => false,
-            },
-            CanvasTool::Black | CanvasTool::Grey | CanvasTool::White => match nv_process::sample_converted(&proxy, &params, fx, fy, RADIUS) {
-                Some(s) => {
-                    params.tone = match tool {
-                        CanvasTool::Black => nv_process::pipette::black(&params.tone, s),
-                        CanvasTool::White => nv_process::pipette::white(&params.tone, s),
-                        _ => nv_process::pipette::grey(&params.tone, s),
-                    };
-                    true
-                }
-                None => false,
-            },
-        };
-        if ok {
-            self.commit_params(params);
+            }
+            CanvasTool::Black | CanvasTool::Grey | CanvasTool::White => self.set_measured_tone(move |proxy, params, cache| {
+                let s = nv_process::sample_converted_cached(proxy, params, cache, fx, fy, RADIUS)?;
+                Some(match tool {
+                    CanvasTool::Black => nv_process::pipette::black(&params.tone, s),
+                    CanvasTool::White => nv_process::pipette::white(&params.tone, s),
+                    _ => nv_process::pipette::grey(&params.tone, s),
+                })
+            }),
         }
         self.set_canvas_tool(CanvasTool::Frame);
+    }
+
+    /// What the pointer does on the picture right now, for its tooltip. On a
+    /// finished scan the frame tool has nothing left to choose, so nothing.
+    fn canvas_tip(&self) -> Option<&'static str> {
+        let imp = self.imp();
+        match imp.canvas_tool.get() {
+            imp::CanvasTool::Frame if self.holder_view() => Some(tr("Drag around a negative to add a box; right-click a box to remove it")),
+            imp::CanvasTool::Frame if imp.preview_ready.get() => Some(tr("Drag to choose the area to scan; right-click to scan the whole window")),
+            imp::CanvasTool::Frame => None,
+            tool => Some(tool_tip(tool)),
+        }
     }
 
     fn set_canvas_tool(&self, tool: imp::CanvasTool) {
@@ -2145,6 +2198,14 @@ impl Window {
 
     fn setup_frame_overlay(&self, area: &gtk::DrawingArea) {
         use crate::canvas_geom as geom;
+
+        // Asked for each time, so it always fits what is on screen.
+        let win_weak = self.downgrade();
+        area.connect_query_tooltip(move |_, _, _, _, tooltip| {
+            let tip = win_weak.upgrade().and_then(|win| win.canvas_tip());
+            tooltip.set_text(tip);
+            tip.is_some()
+        });
 
         // Draw: dim everything outside the rectangle, outline the rectangle,
         // then the brush strokes over the picture.
@@ -2388,8 +2449,10 @@ impl Window {
     /// Fill the "no scanner" page: `unreachable` names the scanners the user allowed that did
     /// not answer, or is empty when none has been chosen.
     fn show_no_scanner(&self, unreachable: &[String]) {
+        self.set_searching(false);
         let page = self.imp().no_scanner_page.borrow();
         let Some((page, try_again, choose)) = page.as_ref() else { return };
+        choose.set_visible(true);
         if unreachable.is_empty() {
             page.set_title(tr("Choose a Scanner"));
             page.set_description(Some(if std::env::var("NV_SCANNER_BACKEND").as_deref() == Ok("portal") {
@@ -2407,6 +2470,33 @@ impl Window {
             choose.remove_css_class("suggested-action");
         }
         try_again.set_visible(!unreachable.is_empty());
+    }
+
+    /// While scanners are looked for, or `name` is being opened: nothing to choose yet.
+    fn show_scanner_search(&self, name: Option<&str>) {
+        self.set_searching(true);
+        let page = self.imp().no_scanner_page.borrow();
+        let Some((page, try_again, choose)) = page.as_ref() else { return };
+        match name {
+            Some(name) => {
+                page.set_title(tr("Getting the Scanner Ready"));
+                page.set_description(Some(&tr_format!("{name} is starting. Just after it was switched on, this can take about 15 seconds.", name = name)));
+            }
+            None => {
+                page.set_title(tr("Looking for Scanners…"));
+                page.set_description(Some(tr("This usually takes a few seconds.")));
+            }
+        }
+        try_again.set_visible(false);
+        choose.set_visible(false);
+    }
+
+    fn set_searching(&self, on: bool) {
+        self.imp().searching.set(on);
+        if let Some(s) = self.imp().scanner_spinner.borrow().as_ref() {
+            s.set_visible(on);
+            s.set_spinning(on);
+        }
     }
 
     fn emit_probe(&self) {
@@ -2550,6 +2640,8 @@ impl Window {
 
         self.imp().last_scan_event.set(Some(std::time::Instant::now()));
         match event {
+            ScanEvent::Probing => self.show_scanner_search(None),
+            ScanEvent::OpeningScanner(name) => self.show_scanner_search(Some(&name)),
             ScanEvent::Unreachable(names) => {
                 *self.imp().unreachable_scanners.borrow_mut() = names;
             }
@@ -2602,6 +2694,7 @@ impl Window {
                         _ => None,
                     };
                     let selected = scan_settings::preferred_scanner(&caps, current.as_deref(), self.imp().prefs.borrow().scanner.as_deref());
+                    self.show_no_scanner(&[]); // the search is over, should the page come back
                     self.use_scanner(&caps[selected]);
                     if choose && (!portal || caps.len() > 1) {
                         self.scanner_dialog(caps, selected);
@@ -2703,6 +2796,9 @@ impl Window {
 
             ScanEvent::Error(msg) => {
                 self.imp().choose_requested.set(false);
+                if self.imp().searching.get() {
+                    self.show_no_scanner(&[]);
+                }
                 self.show_error(tr("The scanner reported a problem"), &msg);
                 if let Some(pb) = self.imp().progress_bar.borrow().as_ref() {
                     pb.set_visible(false);

@@ -91,43 +91,45 @@ pub fn apply_tone(pixels: &[f32], p: &ToneParams) -> Vec<f32> {
     // as the eye sees it. Skipped, free of cost, when no curve was touched.
     let luts = (!p.curves.is_identity()).then(|| p.curves.luts(CURVE_LUT));
 
-    for i in 0..n {
-        let bal = [pixels[i * 3] * p.balance[0], pixels[i * 3 + 1] * p.balance[1], pixels[i * 3 + 2] * p.balance[2]];
+    crate::par::zip_pixels(&mut out, &pixels[..n * 3], |out, pixels| {
+        for i in 0..out.len() / 3 {
+            let bal = [pixels[i * 3] * p.balance[0], pixels[i * 3 + 1] * p.balance[1], pixels[i * 3 + 2] * p.balance[2]];
 
-        // The black and white points are luminance: `auto_tone` reads them off
-        // a luminance histogram, and both pipettes compute them with `luma()`.
-        // Applying them to each channel instead kept the absolute gap between
-        // channels while shrinking its magnitude, so whatever cast the
-        // conversion left came out stronger -- on the tulip wall b* went from
-        // -8.2 without this stage to -13.1 with it, and the frame lost to
-        // SilverFast on neutrality it would otherwise have won. Move the
-        // luminance and carry the channels with it: the stage changes how
-        // bright a pixel is, not what colour it is.
-        let l_in = 0.2126 * bal[0] + 0.7152 * bal[1] + 0.0722 * bal[2];
-        // Black/white point normalisation.
-        let t = ((l_in - bp) / range).clamp(0.0, 1.0);
-        // Midtone gamma, with a straight toe so the shadows keep their
-        // separation instead of collapsing onto black.
-        let t = if t < knee { TOE_SLOPE * t } else { t.powf(mid_exp) };
-        // Contrast: simple sigmoid-like boost around 0.5.
-        let t = apply_contrast(t, contrast).clamp(0.0, 1.0);
-        // Below this the ratios are noise, and the pixel is black either way.
-        let lit = l_in > 1e-5;
-        let gain = if lit { t / l_in } else { 0.0 };
+            // The black and white points are luminance: `auto_tone` reads them off
+            // a luminance histogram, and both pipettes compute them with `luma()`.
+            // Applying them to each channel instead kept the absolute gap between
+            // channels while shrinking its magnitude, so whatever cast the
+            // conversion left came out stronger -- on the tulip wall b* went from
+            // -8.2 without this stage to -13.1 with it, and the frame lost to
+            // SilverFast on neutrality it would otherwise have won. Move the
+            // luminance and carry the channels with it: the stage changes how
+            // bright a pixel is, not what colour it is.
+            let l_in = 0.2126 * bal[0] + 0.7152 * bal[1] + 0.0722 * bal[2];
+            // Black/white point normalisation.
+            let t = ((l_in - bp) / range).clamp(0.0, 1.0);
+            // Midtone gamma, with a straight toe so the shadows keep their
+            // separation instead of collapsing onto black.
+            let t = if t < knee { TOE_SLOPE * t } else { t.powf(mid_exp) };
+            // Contrast: simple sigmoid-like boost around 0.5.
+            let t = apply_contrast(t, contrast).clamp(0.0, 1.0);
+            // Below this the ratios are noise, and the pixel is black either way.
+            let lit = l_in > 1e-5;
+            let gain = if lit { t / l_in } else { 0.0 };
 
-        for c in 0..3 {
-            let v = if lit { (bal[c] * gain).clamp(0.0, 1.0) } else { t };
-            out[i * 3 + c] = match &luts {
-                Some(l) => {
-                    let e = v.powf(1.0 / 2.2) * (CURVE_LUT - 1) as f32;
-                    let (k, t) = (e as usize, e.fract());
-                    let y = l[c][k] * (1.0 - t) + l[c][(k + 1).min(CURVE_LUT - 1)] * t;
-                    y.powf(2.2)
-                }
-                None => v,
-            };
+            for c in 0..3 {
+                let v = if lit { (bal[c] * gain).clamp(0.0, 1.0) } else { t };
+                out[i * 3 + c] = match &luts {
+                    Some(l) => {
+                        let e = v.powf(1.0 / 2.2) * (CURVE_LUT - 1) as f32;
+                        let (k, t) = (e as usize, e.fract());
+                        let y = l[c][k] * (1.0 - t) + l[c][(k + 1).min(CURVE_LUT - 1)] * t;
+                        y.powf(2.2)
+                    }
+                    None => v,
+                };
+            }
         }
-    }
+    });
     out
 }
 

@@ -140,7 +140,7 @@ fn region(render: Renderer, raw: &FrameBuf, frozen: &ProcessParams, x0: usize, y
                         break;
                     }
                     let (tx, ty) = (tx0 + i % (tx1 - tx0), ty0 + i / (tx1 - tx0));
-                    let tile = tile_with(raw, frozen, tx * TILE, ty * TILE, TILE, TILE, render);
+                    let tile = crate::par::as_worker(|| tile_with(raw, frozen, tx * TILE, ty * TILE, TILE, TILE, render));
                     if send.send((i, tile)).is_err() {
                         break;
                     }
@@ -308,7 +308,7 @@ pub fn render_full(raw: &FrameBuf, frozen: &ProcessParams, threads: usize) -> Ve
                         break;
                     }
                     let (tx, ty) = (i % tx_n, i / tx_n);
-                    let tile = render_block(raw, frozen, tx * TILE, ty * TILE, TILE, TILE);
+                    let tile = crate::par::as_worker(|| render_block(raw, frozen, tx * TILE, ty * TILE, TILE, TILE));
                     if send.send((i, tile)).is_err() {
                         break;
                     }

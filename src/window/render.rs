@@ -7,8 +7,78 @@ use gtk::gdk;
 use nv_process::Histogram;
 
 use super::Window;
+use crate::i18n::tr;
+
+/// A job may take this long before the window says that it is busy. Dragging a
+/// slider renders many times a second and must not flash a message.
+const SLOW: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// One job the picture is waiting for. While it runs longer than [`SLOW`] the
+/// window says "please wait"; dropping it takes the message down.
+pub(super) struct SlowJob {
+    win: glib::WeakRef<Window>,
+    timer: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>>,
+}
+
+impl Drop for SlowJob {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove(); // done before anyone had to wait
+        } else if let Some(win) = self.win.upgrade() {
+            win.count_slow_jobs(-1);
+        }
+    }
+}
 
 impl Window {
+    /// The message over the picture. It does not take clicks: the picture and
+    /// the settings stay usable, and a change made meanwhile is not lost.
+    pub(super) fn build_wait_box(&self) -> gtk::Box {
+        let b = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .can_target(false)
+            .visible(false)
+            .accessible_role(gtk::AccessibleRole::Status)
+            .css_classes(["osd", "toolbar"])
+            .build();
+        b.append(&gtk::Spinner::builder().width_request(24).height_request(24).margin_start(12).margin_top(12).margin_bottom(12).build());
+        b.append(&gtk::Label::builder().label(tr("Updating the picture. Please wait…")).margin_end(12).build());
+        self.imp().wait_box.replace(Some(b.clone()));
+        b
+    }
+
+    /// Say "please wait" if the job that begins now turns out to be slow.
+    pub(super) fn slow_job(&self) -> SlowJob {
+        let timer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (win, running) = (self.downgrade(), timer.clone());
+        *timer.borrow_mut() = Some(glib::timeout_add_local_once(SLOW, move || {
+            running.take();
+            if let Some(win) = win.upgrade() {
+                win.count_slow_jobs(1);
+            }
+        }));
+        SlowJob { win: self.downgrade(), timer }
+    }
+
+    fn count_slow_jobs(&self, by: i32) {
+        let imp = self.imp();
+        let n = imp.slow_jobs.get().saturating_add_signed(by);
+        imp.slow_jobs.set(n);
+        if let Some(b) = imp.wait_box.borrow().as_ref() {
+            b.set_visible(n > 0);
+            if let Some(spinner) = b.first_child().and_downcast::<gtk::Spinner>() {
+                spinner.set_spinning(n > 0);
+            }
+        }
+        // The message has a spinner of its own.
+        if let Some(loading) = imp.loading_picture.borrow().as_ref() {
+            loading.set_visible(n == 0);
+        }
+    }
+
     /// Render the proxy with the current parameters. Only one render runs at
     /// a time; changes that arrive meanwhile collapse into one more render
     /// with the latest parameters, so a dragged slider never queues up work.
@@ -26,6 +96,7 @@ impl Window {
         let cache = imp.render_cache.clone();
         let generation = imp.load_gen.get();
 
+        let slow = self.slow_job();
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let done = gio::spawn_blocking(move || {
@@ -34,6 +105,7 @@ impl Window {
                 (proxy.width, proxy.height, out.rgb, hist, out.levels)
             })
             .await;
+            drop(slow);
             let Some(win) = weak.upgrade() else { return };
             win.imp().render_busy.set(false);
             if win.imp().load_gen.get() == generation
