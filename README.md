@@ -95,7 +95,7 @@ Then unplug the scanner's USB cable and plug it in again.
 
 ### 2. Install the Flatpak
 
-For 64-bit Intel and AMD computers. The GNOME runtime it needs (about 420 MB) is downloaded the first
+For 64-bit Intel and AMD computers. The GNOME runtime it needs (about 435 MB) is downloaded the first
 time.
 
 ```sh
