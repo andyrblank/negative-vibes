@@ -26,22 +26,16 @@ fn density_stage(pixels: &[f32], w: usize, h: usize, params: &ProcessParams) -> 
     let mut density = vec![0.0f32; n * 3];
 
     // Step 1: density above base D_c = log10(b_c / T_c), clamped >= 0.
-    for i in 0..n {
-        for c in 0..3 {
-            let t = pixels[i * 3 + c].max(0.0001);
-            density[i * 3 + c] = (base[c] / t).log10().max(0.0);
-        }
-    }
-
     // Step 2: dye-gamma alignment from the film profile.
-    if p.auto_ccr {
-        let g = profile.gamma;
-        for i in 0..n {
+    let gamma = p.auto_ccr.then_some(profile.gamma);
+    crate::par::zip_pixels(&mut density, &pixels[..n * 3], |density, pixels| {
+        for (out, px) in density.chunks_exact_mut(3).zip(pixels.chunks_exact(3)) {
             for c in 0..3 {
-                density[i * 3 + c] = density[i * 3 + c].powf(g[c]);
+                let d = (base[c] / px[c].max(0.0001)).log10().max(0.0);
+                out[c] = gamma.map_or(d, |g| d.powf(g[c]));
             }
         }
-    }
+    });
 
     // Step 2a: dye crosstalk. Each dye absorbs a little in the other
     // channels; the profile's matrix takes that back out of the density.
@@ -64,13 +58,15 @@ fn density_stage(pixels: &[f32], w: usize, h: usize, params: &ProcessParams) -> 
     });
     if p.cast_removal > 0.0 {
         let k = p.cast_removal.clamp(0.0, 1.0);
-        for i in 0..n {
-            for c in [0usize, 2] {
-                let d = density[i * 3 + c];
-                let aligned = (d - fit[c][0]) / fit[c][1];
-                density[i * 3 + c] = (d + (aligned - d) * k).max(0.0);
+        crate::par::each_pixels(&mut density, |density| {
+            for px in density.chunks_exact_mut(3) {
+                for c in [0usize, 2] {
+                    let d = px[c];
+                    let aligned = (d - fit[c][0]) / fit[c][1];
+                    px[c] = (d + (aligned - d) * k).max(0.0);
+                }
             }
-        }
+        });
     }
     (density, fit)
 }
@@ -125,15 +121,17 @@ pub fn convert_negative(pixels: &[f32], w: usize, h: usize, params: &ProcessPara
     let shoulder = profile.curve_shoulder;
 
     let mut out = vec![0.0f32; n * 3];
-    for i in 0..n {
-        for c in 0..3 {
-            // Floor at 0.3 density units: prevents noise amplification when
-            // the film base estimate is wrong or the image has very low contrast.
-            let dmax = d_max[c].max(0.3);
-            let dn = (density[i * 3 + c] / dmax * exp_scale).clamp(0.0, 1.0);
-            out[i * 3 + c] = scurve(dn, toe, shoulder);
+    crate::par::zip_pixels(&mut out, &density, |out, density| {
+        for (px, d) in out.chunks_exact_mut(3).zip(density.chunks_exact(3)) {
+            for c in 0..3 {
+                // Floor at 0.3 density units: prevents noise amplification when
+                // the film base estimate is wrong or the image has very low contrast.
+                let dmax = d_max[c].max(0.3);
+                let dn = (d[c] / dmax * exp_scale).clamp(0.0, 1.0);
+                px[c] = scurve(dn, toe, shoulder);
+            }
         }
-    }
+    });
     out
 }
 

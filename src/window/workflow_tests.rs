@@ -200,7 +200,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
     assert_eq!(win.selected_indices(), [1, 2]);
     assert!(win.frame_metadata(2, &win.export_settings()).0.scanner.is_empty());
     assert_eq!(win.effective_params(1).image_type, nv_process::params::ImageType::ColourNegative);
-    wait_for(|| imp.histogram.borrow().is_some() && !imp.render_busy.get());
+    wait_for(|| imp.histogram.borrow().is_some() && !win.rendering());
     assert!(imp.canvas_picture.borrow().as_ref().unwrap().paintable().is_some());
     assert!(imp.last_rgb.borrow().2.len() > 300_000);
     check_inspector_halves(&win);
@@ -699,7 +699,7 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
     drag.emit_by_name::<()>("drag-end", &[&0.0f64, &10.0f64]);
     assert!(crop(2).unwrap()[0] < before[0] && crop(2).unwrap()[1].abs_diff(before[1]) <= 1);
     assert_eq!(win.all_frame_indices().len(), 7);
-    wait_for(|| !imp.render_busy.get());
+    wait_for(|| !win.rendering());
     snapshot(win, "holder");
     let size = imp.scan_size_row.borrow().as_ref().unwrap().subtitle().unwrap();
     assert!(size.starts_with("30") && size.contains(" × 45"), "{size}");
@@ -738,7 +738,7 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
         assert!(win.holder_view());
         feed_image(win, 40 + i as u8);
         if n == 1 {
-            wait_for(|| !imp.render_busy.get());
+            wait_for(|| !win.rendering());
             snapshot(win, "holder-scanning");
         }
         win.handle_scan_event(ScanEvent::ScanDone);
@@ -750,7 +750,7 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
     assert!(!win.holder_view() && win.frames_to_scan().is_empty());
     win.back_to_holder();
     wait_for(|| win.holder_view() && win.has_image());
-    wait_for(|| !imp.render_busy.get());
+    wait_for(|| !win.rendering());
     snapshot(win, "holder-done");
     // A click on a scanned box opens that scan.
     let r = win.orientation().rect_from_source(crate::canvas_geom::crop_to_rect(crop(1).unwrap(), 810, 2790).unwrap());
@@ -895,7 +895,7 @@ fn check_scanner_search(win: &Window) {
 fn check_canvas_help(win: &Window) {
     use imp::CanvasTool;
     let imp = win.imp();
-    wait_for(|| win.has_image() && !imp.render_busy.get() && imp.proxy.borrow().is_some());
+    wait_for(|| win.has_image() && !win.rendering() && imp.proxy.borrow().is_some());
     let ready = imp.preview_ready.replace(false);
     assert_eq!(win.canvas_tip(), None, "a finished scan has no area to choose");
     win.set_canvas_tool(CanvasTool::White);
@@ -907,12 +907,27 @@ fn check_canvas_help(win: &Window) {
     assert_eq!(imp.canvas_tool.get(), CanvasTool::Frame);
     assert_eq!(imp.proc_params.borrow().as_ref(), Some(&before), "the window waited for the measurement");
     wait_for(|| imp.proc_params.borrow().as_ref().unwrap().tone != before.tone);
-    wait_for(|| !imp.render_busy.get());
+    wait_for(|| !win.rendering());
     assert_eq!(imp.render_cache.conversions(), converted, "the picture was converted again to read one place");
     win.commit_params(before);
     imp.preview_ready.set(true);
     assert!(win.canvas_tip().is_some());
     imp.preview_ready.set(ready);
+
+    wait_for(|| !win.rendering());
+    // Three quick clicks on "+" are one conversion, and do not repair the dust again.
+    let (converted, repairs) = (imp.render_cache.conversions(), imp.render_cache.repairs());
+    let before = imp.proc_params.borrow().clone().unwrap();
+    for step in 1..=3 {
+        let mut params = before.clone();
+        params.conversion.exposure += 0.1 * step as f32;
+        win.commit_params(params);
+    }
+    assert!(!imp.render_busy.get(), "it did not wait for the next click");
+    wait_for(|| !win.rendering());
+    assert_eq!((imp.render_cache.conversions(), imp.render_cache.repairs()), (converted + 1, repairs));
+    win.commit_params(before);
+    wait_for(|| !win.rendering());
 
     let waiting = || imp.wait_box.borrow().as_ref().unwrap().get_visible();
     drop(win.slow_job());
@@ -921,7 +936,15 @@ fn check_canvas_help(win: &Window) {
     wait_for(waiting);
     snapshot(win, "please-wait");
     drop(job);
-    assert!(!waiting() && imp.slow_jobs.get() == 0);
+    wait_for(|| !waiting() && imp.slow_jobs.get() == 0);
+    // Done just after the message came up: it does not vanish again in a flash.
+    let job = win.slow_job();
+    wait_for(waiting);
+    let up = Instant::now();
+    drop(job);
+    assert!(waiting());
+    wait_for(|| !waiting());
+    assert!(up.elapsed() >= Duration::from_millis(500), "the message flashed: {:?}", up.elapsed());
 }
 
 fn check_scanner_picker(win: &Window) {

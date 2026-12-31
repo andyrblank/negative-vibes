@@ -92,6 +92,38 @@ fn tone_changes_reuse_the_conversion_and_conversion_changes_do_not() {
     assert_eq!(cache.conversions(), 3);
 }
 
+/// Repairing the dust is the slow part, and exposure has nothing to do with it.
+#[test]
+fn exposure_changes_reuse_the_dust_repair_and_dust_changes_do_not() {
+    let (w, h) = (120, 80);
+    let mut p = ramp(w, h, 0.2, 0.7);
+    let mut ir = vec![0.8f32; w * h];
+    for i in [40 * w + 30, 40 * w + 31, 41 * w + 30, 41 * w + 31] {
+        ir[i] = 0.1;
+        p.pixels[i * 3..i * 3 + 3].fill(0.02);
+    }
+    let p = p.with_ir(ir);
+    let mut params = params_for(0);
+    params.conversion.film_base = Some([0.7; 3]);
+    params.dust.mode = nv_process::DustMode::Correct;
+    let cache = RenderCache::default();
+    assert!(!cache.is_converted(&p, &params));
+    render_cached(&p, &params, &cache);
+    assert!(cache.is_converted(&p, &params));
+
+    params.conversion.exposure = 0.5;
+    assert!(!cache.is_converted(&p, &params));
+    let brighter = render_cached(&p, &params, &cache);
+    assert_eq!((cache.conversions(), cache.repairs()), (2, 1), "the dust was repaired again");
+    assert_eq!(brighter.rgb, render_detailed(&p, &params).rgb, "reused repair gives another picture");
+
+    params.dust.mode = nv_process::DustMode::Mark;
+    let marked = render_cached(&p, &params, &cache);
+    assert_eq!(cache.repairs(), 2);
+    assert_eq!(marked.rgb, render_detailed(&p, &params).rgb);
+    assert_ne!(marked.rgb, brighter.rgb);
+}
+
 /// A scanner profile that changes nothing: identity matrix, linear curves.
 fn neutral_profile(name: &str) -> nv_process::InputProfile {
     let line: Vec<f32> = (0..256).map(|i| i as f32 / 255.0).collect();

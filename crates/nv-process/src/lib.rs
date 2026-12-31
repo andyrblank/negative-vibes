@@ -80,14 +80,49 @@ struct ConvKey {
     input: Option<input::InputProfile>,
 }
 
+impl ConvKey {
+    fn new(proxy: &Proxy, params: &ProcessParams) -> Self {
+        Self {
+            proxy: proxy.id,
+            image_type: params.image_type,
+            profile: params.profile.clone(),
+            conversion: params.conversion.clone(),
+            dust: params.dust.clone(),
+            deconv: params.deconv,
+            input: params.input.clone(),
+        }
+    }
+}
+
 /// Remembers the last converted picture, so a change that only touches tone
 /// (the common case: a slider, a curve, a pipette) skips the conversion, which
 /// is most of the work. Changing the picture, film base, exposure, cast or
 /// anything else stage 4 reads converts again.
+///
+/// The picture without its dust is remembered as well: repairing it takes far
+/// longer than converting, and exposure, film base and cast do not touch it.
 #[derive(Default)]
 pub struct RenderCache {
     last: std::sync::Mutex<Option<(ConvKey, std::sync::Arc<Converted>)>>,
+    repaired: std::sync::Mutex<Option<(RepairKey, std::sync::Arc<Repaired>)>>,
     conversions: std::sync::atomic::AtomicUsize,
+    repairs: std::sync::atomic::AtomicUsize,
+}
+
+/// What stages 2 and 3b depend on.
+#[derive(Clone, PartialEq)]
+struct RepairKey {
+    proxy: u64,
+    infrared: bool,
+    dust: dust::DustParams,
+    deconv: deconv::DeconvParams,
+}
+
+/// The transmission stage 4 converts, where it is not simply the scan's own,
+/// and in Mark mode what dust detection found.
+struct Repaired {
+    pixels: Option<Vec<f32>>,
+    mask: Option<Vec<u8>>,
 }
 
 impl RenderCache {
@@ -97,24 +132,44 @@ impl RenderCache {
     }
 }
 
+impl RenderCache {
+    /// How many times stages 2 and 3b actually ran.
+    pub fn repairs(&self) -> usize {
+        self.repairs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether [`render_cached`] would only have to do the quick part: the
+    /// conversion for these parameters is here. Never waits.
+    pub fn is_converted(&self, proxy: &Proxy, params: &ProcessParams) -> bool {
+        self.last.try_lock().is_ok_and(|last| last.as_ref().is_some_and(|(k, _)| *k == ConvKey::new(proxy, params)))
+    }
+
+    fn repaired(&self, proxy: &Proxy, params: &ProcessParams) -> std::sync::Arc<Repaired> {
+        let key = RepairKey { proxy: proxy.id, infrared: params.uses_infrared(), dust: params.dust.clone(), deconv: params.deconv };
+        let mut last = self.repaired.lock().unwrap_or_else(|e| e.into_inner());
+        match last.as_ref() {
+            Some((k, r)) if *k == key => r.clone(),
+            _ => {
+                self.repairs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let r = std::sync::Arc::new(repair_stage(proxy, params));
+                *last = Some((key, r.clone()));
+                r
+            }
+        }
+    }
+}
+
 /// The converted picture, from the cache when nothing stage 4 reads has changed.
 fn converted(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> std::sync::Arc<Converted> {
-    let key = ConvKey {
-        proxy: proxy.id,
-        image_type: params.image_type,
-        profile: params.profile.clone(),
-        conversion: params.conversion.clone(),
-        dust: params.dust.clone(),
-        deconv: params.deconv,
-        input: params.input.clone(),
-    };
+    let key = ConvKey::new(proxy, params);
     let mut last = cache.last.lock().unwrap_or_else(|e| e.into_inner());
     match last.as_ref() {
         Some((k, c)) if *k == key => c.clone(),
         _ => {
             cache.conversions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let (pixels, mask) = convert_stage(proxy, params);
-            let c = std::sync::Arc::new(Converted { pixels, mask });
+            let repaired = cache.repaired(proxy, params);
+            let pixels = convert_repaired(proxy, &repaired, params);
+            let c = std::sync::Arc::new(Converted { pixels, mask: repaired.mask.clone() });
             *last = Some((key, c.clone()));
             c
         }
@@ -173,7 +228,13 @@ fn dust_stage(proxy: &Proxy, params: &ProcessParams) -> (Vec<f32>, Option<dust::
 /// negative converted. In Mark mode the pixels are untouched and the mask
 /// comes back, to be painted on the finished picture.
 fn convert_stage(proxy: &Proxy, params: &ProcessParams) -> (Vec<f32>, Option<Vec<u8>>) {
-    let (repaired, mask) = if params.dust_active(proxy.ir.is_some()) {
+    let repaired = repair_stage(proxy, params);
+    (convert_repaired(proxy, &repaired, params), repaired.mask)
+}
+
+/// What is done to the transmission before it is converted: stages 2 and 3b.
+fn repair_stage(proxy: &Proxy, params: &ProcessParams) -> Repaired {
+    let (mut pixels, mask) = if params.dust_active(proxy.ir.is_some()) {
         let (px, report) = dust_stage(proxy, params);
         match params.dust.mode {
             dust::DustMode::Correct => (Some(px), None),
@@ -182,19 +243,19 @@ fn convert_stage(proxy: &Proxy, params: &ProcessParams) -> (Vec<f32>, Option<Vec
     } else {
         (None, None)
     };
-    let src = repaired.as_deref().unwrap_or(&proxy.pixels);
     // Stage 3b: undo the scanner's own blur while the picture is still linear
     // light, which is the only place it can be undone rather than imitated.
-    let deconvolved;
-    let src = if params.deconv.is_off() {
-        src
-    } else {
-        let mut px = src.to_vec();
-        deconv::apply(&mut px, proxy.width, proxy.height, &params.deconv, proxy.factor);
-        deconvolved = px;
-        &deconvolved[..]
-    };
-    let out = match params.image_type {
+    if !params.deconv.is_off() {
+        let px = pixels.get_or_insert_with(|| proxy.pixels.clone());
+        deconv::apply(px, proxy.width, proxy.height, &params.deconv, proxy.factor);
+    }
+    Repaired { pixels, mask }
+}
+
+/// Stage 4 on what [`repair_stage`] left.
+fn convert_repaired(proxy: &Proxy, repaired: &Repaired, params: &ProcessParams) -> Vec<f32> {
+    let src = repaired.pixels.as_deref().unwrap_or(&proxy.pixels);
+    match params.image_type {
         ImageType::ColourNegative | ImageType::BwNegative => conversion::convert_negative(src, proxy.width, proxy.height, params),
         ImageType::Positive | ImageType::Kodachrome => match &params.input {
             // The scanner's own colour, from its IT8 profile, before the picture is normalised.
@@ -205,8 +266,7 @@ fn convert_stage(proxy: &Proxy, params: &ProcessParams) -> (Vec<f32>, Option<Vec
             }
             None => conversion::normalise_positive(src, params),
         },
-    };
-    (out, mask)
+    }
 }
 
 /// Stage 4 only: the converted positive in linear light, before tone.

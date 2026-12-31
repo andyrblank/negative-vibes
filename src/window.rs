@@ -308,6 +308,8 @@ pub(crate) mod imp {
         pub proxy: RefCell<Option<std::sync::Arc<nv_process::Proxy>>>,
         pub render_busy: Cell<bool>,
         pub render_dirty: Cell<bool>,
+        /// A change that needs a new conversion, waiting for the next one to follow it or not.
+        pub render_timer: RefCell<Option<glib::SourceId>>,
         /// Histogram of the last render, drawn in the inspector.
         pub histogram: RefCell<Option<nv_process::Histogram>>,
         pub histogram_area: RefCell<Option<gtk::DrawingArea>>,

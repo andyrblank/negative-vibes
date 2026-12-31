@@ -5,27 +5,43 @@ use adw::prelude::*;
 use adw::subclass::prelude::ObjectSubclassIsExt;
 use gtk::gdk;
 use nv_process::Histogram;
+use std::time::{Duration, Instant};
 
 use super::Window;
 use crate::i18n::tr;
 
 /// A job may take this long before the window says that it is busy. Dragging a
 /// slider renders many times a second and must not flash a message.
-const SLOW: std::time::Duration = std::time::Duration::from_millis(400);
+const SLOW: Duration = Duration::from_millis(800);
+/// Once it is there, the message stays long enough to be read.
+const SHOWN: Duration = Duration::from_millis(700);
+/// How long a change waits for another before the picture is converted again:
+/// clicking + several times is one change.
+const SETTLE: Duration = Duration::from_millis(300);
 
 /// One job the picture is waiting for. While it runs longer than [`SLOW`] the
 /// window says "please wait"; dropping it takes the message down.
 pub(super) struct SlowJob {
     win: glib::WeakRef<Window>,
     timer: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>>,
+    shown: std::rc::Rc<std::cell::Cell<Option<Instant>>>,
 }
 
 impl Drop for SlowJob {
     fn drop(&mut self) {
         if let Some(timer) = self.timer.take() {
             timer.remove(); // done before anyone had to wait
-        } else if let Some(win) = self.win.upgrade() {
-            win.count_slow_jobs(-1);
+            return;
+        }
+        let win = self.win.clone();
+        let take_down = move || {
+            if let Some(win) = win.upgrade() {
+                win.count_slow_jobs(-1);
+            }
+        };
+        match SHOWN.checked_sub(self.shown.get().map_or(SHOWN, |t| t.elapsed())) {
+            Some(rest) if !rest.is_zero() => _ = glib::timeout_add_local_once(rest, take_down),
+            _ => take_down(),
         }
     }
 }
@@ -53,14 +69,16 @@ impl Window {
     /// Say "please wait" if the job that begins now turns out to be slow.
     pub(super) fn slow_job(&self) -> SlowJob {
         let timer = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let (win, running) = (self.downgrade(), timer.clone());
+        let shown = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (win, running, since) = (self.downgrade(), timer.clone(), shown.clone());
         *timer.borrow_mut() = Some(glib::timeout_add_local_once(SLOW, move || {
             running.take();
+            since.set(Some(Instant::now()));
             if let Some(win) = win.upgrade() {
                 win.count_slow_jobs(1);
             }
         }));
-        SlowJob { win: self.downgrade(), timer }
+        SlowJob { win: self.downgrade(), timer, shown }
     }
 
     fn count_slow_jobs(&self, by: i32) {
@@ -82,12 +100,44 @@ impl Window {
     /// Render the proxy with the current parameters. Only one render runs at
     /// a time; changes that arrive meanwhile collapse into one more render
     /// with the latest parameters, so a dragged slider never queues up work.
+    /// A change that needs a new conversion first waits a moment for the next.
     pub(super) fn request_render(&self) {
         let imp = self.imp();
         if imp.render_busy.get() {
             imp.render_dirty.set(true);
             return;
         }
+        if let Some(timer) = imp.render_timer.take() {
+            timer.remove();
+        }
+        // A picture that is only just opening has nothing on screen to look at meanwhile.
+        let opening = imp.last_rgb.borrow().2.is_empty();
+        let quick = match (imp.proxy.borrow().as_ref(), imp.proc_params.borrow().as_ref()) {
+            (Some(proxy), Some(params)) => imp.render_cache.is_converted(proxy, params),
+            _ => return,
+        };
+        if opening || quick {
+            self.render_now();
+            return;
+        }
+        let weak = self.downgrade();
+        let timer = glib::timeout_add_local_once(SETTLE, move || {
+            if let Some(win) = weak.upgrade() {
+                win.imp().render_timer.take();
+                win.render_now();
+            }
+        });
+        imp.render_timer.replace(Some(timer));
+    }
+
+    /// The picture on the canvas is not the latest yet.
+    #[cfg(test)]
+    pub(super) fn rendering(&self) -> bool {
+        self.imp().render_busy.get() || self.imp().render_timer.borrow().is_some()
+    }
+
+    fn render_now(&self) {
+        let imp = self.imp();
         let (Some(proxy), Some(params)) = (imp.proxy.borrow().clone(), imp.proc_params.borrow().clone()) else {
             return;
         };
