@@ -772,6 +772,7 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
         scan(&name, dpi);
         win.load_params_for(Some(1));
         assert_eq!(offered, nv_process::deconv::kernels(&params.deconv, 1).is_some());
+        assert_eq!((params.detail.scan_dpi, win.effective_params(1).detail.scan_dpi), (Some(3200), Some(dpi).filter(|d| *d > 0)), "screen and export sharpen alike");
         (name, offered)
     };
     assert_eq!(undoes_blur("Epson Perfection V500 Photo"), ("Epson Perfection V500 Photo".into(), false));
@@ -929,6 +930,8 @@ fn check_canvas_help(win: &Window) {
     win.commit_params(before);
     wait_for(|| !win.rendering());
 
+    check_sharpening_is_seen(win);
+
     let waiting = || imp.wait_box.borrow().as_ref().unwrap().get_visible();
     drop(win.slow_job());
     let job = win.slow_job();
@@ -945,6 +948,60 @@ fn check_canvas_help(win: &Window) {
     assert!(waiting());
     wait_for(|| !waiting());
     assert!(up.elapsed() >= Duration::from_millis(500), "the message flashed: {:?}", up.elapsed());
+}
+
+/// On a scan bigger than the editing copy, sharpening shows as soon as the
+/// view is zoomed in, without touching a button, and says so when it is not.
+fn check_sharpening_is_seen(win: &Window) {
+    let imp = win.imp();
+    let (proxy, before) = (imp.proxy.borrow().clone(), imp.proc_params.borrow().clone().unwrap());
+    let small = nv_process::Proxy::from_raw(&nv_store::RawReader::read(imp.displayed_file.borrow().as_ref().expect("a scan")).unwrap(), 60_000);
+    assert!(small.factor > 1);
+    let factor = small.factor as f64;
+    // Cut to the picture, as the canvas is.
+    let small = match imp.aperture.get() {
+        Some([x0, y0, x1, y1]) => small.cropped(x0 as usize / small.factor, y0 as usize / small.factor, (x1 - x0 + 1) as usize / small.factor, (y1 - y0 + 1) as usize / small.factor),
+        None => small,
+    };
+    imp.proxy.replace(Some(std::sync::Arc::new(small)));
+    let mut params = before.clone();
+    params.detail.usm = nv_process::UsmParams { enabled: true, amount: 200.0, radius: 0.5, threshold: 0 };
+    params.detail.scan_dpi = None;
+    win.commit_params(params.clone());
+    let note = || imp.usm_rows.borrow().as_ref().unwrap().0.subtitle().unwrap_or_default().to_string();
+    let shown = || imp.hq_picture.borrow().as_ref().unwrap().get_visible();
+    let texture = || imp.hq_picture.borrow().as_ref().unwrap().paintable();
+    wait_for(|| !win.rendering());
+    assert_eq!((note().as_str(), shown()), (tr("Zoom in to see the full effect"), false));
+
+    win.set_zoom(Some(1.0));
+    wait_for(shown);
+    assert_eq!(note(), "");
+    snapshot(win, "sharpened");
+    // The next step replaces the picture without taking it away first.
+    let (first, repairs) = (texture(), imp.hq_cache.borrow().repairs());
+    params.detail.usm.amount = 400.0;
+    win.commit_params(params.clone());
+    wait_for(|| {
+        assert!(shown(), "it flickered");
+        texture() != first
+    });
+    assert_eq!(imp.hq_cache.borrow().repairs(), repairs);
+    // Other tones are shown at once, sharp again a moment later.
+    params.tone.black_point += 0.05;
+    win.commit_params(params);
+    wait_for(|| !shown());
+    wait_for(shown);
+
+    win.set_zoom(Some(0.9 / factor));
+    assert!(!shown(), "a picture for another zoom stayed");
+    wait_for(|| note() == tr("Zoom in to see the full effect"));
+    win.set_zoom(None);
+    imp.proxy.replace(proxy);
+    win.commit_params(before);
+    wait_for(|| !win.rendering());
+    win.schedule_hq();
+    assert_eq!(note(), "");
 }
 
 fn check_scanner_picker(win: &Window) {

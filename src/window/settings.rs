@@ -38,6 +38,8 @@ impl Window {
             }
         }
         settle_defect(&mut p);
+        // Sharpening counts its radius by the scan's resolution, in exports too.
+        p.detail.scan_dpi = self.imp().roll.borrow().as_ref().and_then(|r| Some(r.frame(idx)?.raw.as_ref()?.scan.resolution_dpi)).filter(|d| *d > 0);
         // How marks are painted is a preference, not part of a frame's look.
         p.dust.align_limit = self.imp().prefs.borrow().ir_align_limit;
         let m = self.imp().prefs.borrow().mark_colour;
@@ -76,6 +78,9 @@ impl Window {
         // someone moves a control, so until they did, the stage sat switched
         // on and doing nothing.
         params.deconv.px_per_mm = self.blur_px_per_mm();
+        if known.is_none() {
+            params.detail.scan_dpi = None;
+        }
 
         // No film base from the roll or the frame: read it off the rebate.
         // (Not stored: it follows the picture until someone sets one.)

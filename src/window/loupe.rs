@@ -19,7 +19,7 @@ use crate::canvas_geom as geom;
 /// Side of the loupe in pixels of the finished picture.
 const SIZE: u32 = 360;
 /// Context read around the block, for what looks at neighbours (dust repair
-/// 24, noise reduction 5, sharpening up to three radii).
+/// 24, noise reduction 5), at least: a wide sharpening radius needs more.
 const MARGIN: u32 = 40;
 /// Wait for the pointer to rest before rendering.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -102,16 +102,17 @@ impl Window {
         let (bw, bh) = (SIZE.min(sw), SIZE.min(sh));
         let x0 = (cx - (SIZE / 2) as i64).clamp(0, (sw - bw) as i64) as u32;
         let y0 = (cy - (SIZE / 2) as i64).clamp(0, (sh - bh) as i64) as u32;
-        self.render_in_background((x0, y0, bw, bh), proxy, params, o, false);
+        self.render_in_background((x0, y0, bw, bh), proxy, params, o, None);
     }
 
     /// Render the scan block `(x0, y0, w, h)` at full quality in the
     /// background and show it in the loupe, or (`hq`) over the canvas.
-    fn render_in_background(&self, (x0, y0, bw, bh): (u32, u32, u32, u32), proxy: std::sync::Arc<Proxy>, params: ProcessParams, o: nv_process::Orientation, hq: bool) {
+    fn render_in_background(&self, (x0, y0, bw, bh): (u32, u32, u32, u32), proxy: std::sync::Arc<Proxy>, params: ProcessParams, o: nv_process::Orientation, hq: Option<HqPlace>) {
         let imp = self.imp();
         let Some((sw, sh)) = self.scan_image_size().map(|(w, h)| (w as u32, h as u32)) else { return };
-        let (rx0, ry0) = (x0.saturating_sub(MARGIN), y0.saturating_sub(MARGIN));
-        let (rw, rh) = ((x0 + bw + MARGIN).min(sw) - rx0, (y0 + bh + MARGIN).min(sh) - ry0);
+        let margin = MARGIN.max(nv_process::detail::margin(&params.detail, 1) as u32);
+        let (rx0, ry0) = (x0.saturating_sub(margin), y0.saturating_sub(margin));
+        let (rw, rh) = ((x0 + bw + margin).min(sw) - rx0, (y0 + bh + margin).min(sh) - ry0);
 
         // A preview is in memory; a big scan is read from disk, just this block.
         let in_memory = imp.scan_buf.borrow().as_ref().map(|b| b.crop(rx0, ry0, rw, rh));
@@ -119,23 +120,39 @@ impl Window {
         let aperture = imp.aperture.get().map_or((0, 0), |[x, y, _, _]| (x, y));
         let cached = imp.loupe_frozen.borrow().clone();
 
-        let gen_cell = if hq { &imp.hq_gen } else { &imp.loupe_gen };
+        let gen_cell = if hq.is_some() { &imp.hq_gen } else { &imp.loupe_gen };
         gen_cell.set(gen_cell.get() + 1);
         let generation = gen_cell.get();
-        let slow = hq.then(|| self.slow_job());
+        let slow = hq.is_some().then(|| self.slow_job());
+        let cache = hq.is_some().then(|| imp.hq_cache.borrow().clone());
+        // On screen a scan pixel is smaller than a screen pixel: average, not skip.
+        let shrink = hq.map_or(1, |p| (1.0 / p.zoom).floor().max(1.0) as usize);
+        let shown = params.clone();
+        if hq.is_some() {
+            imp.hq_busy.set(true);
+        }
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
-            let result = gio::spawn_blocking(move || render_block(&proxy, &params, cached, in_memory, path, (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, aperture)).await;
+            let result = gio::spawn_blocking(move || {
+                render_block(&proxy, &params, cached, in_memory, path, (sw, sh), (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, aperture, cache.as_deref(), shrink)
+            })
+            .await;
             drop(slow);
             let Some(win) = weak.upgrade() else { return };
-            let current = if hq { win.imp().hq_gen.get() } else { win.imp().loupe_gen.get() };
+            if hq.is_some() {
+                win.imp().hq_busy.set(false);
+                if win.imp().hq_dirty.replace(false) {
+                    win.schedule_hq();
+                }
+            }
+            let current = if hq.is_some() { win.imp().hq_gen.get() } else { win.imp().loupe_gen.get() };
             if current != generation {
                 return; // the pointer or the view moved on
             }
             if let Ok(Some((frozen_key, w, h, rgb))) = result {
                 *win.imp().loupe_frozen.borrow_mut() = Some(frozen_key);
-                if hq {
-                    win.show_hq(w, h, &rgb);
+                if let Some(place) = hq {
+                    win.show_hq(place, shown, w, h, &rgb);
                 } else {
                     win.show_loupe(w, h, &rgb);
                 }
@@ -182,6 +199,54 @@ impl Window {
 /// 1:1 on a large display, and bounded so that a mistake does not render a frame.
 const HQ_MAX_PIXELS: f64 = 8_000_000.0;
 
+/// Where on the canvas an HQ picture belongs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HqPlace {
+    zoom: f64,
+    orientation: nv_process::Orientation,
+    margin: (i32, i32),
+    size: (i32, i32),
+}
+
+/// What the HQ view keeps between two renders of the same part of the scan, so
+/// that moving a sharpening slider neither reads nor repairs it again.
+#[derive(Default)]
+pub struct HqCache {
+    #[allow(clippy::type_complexity)]
+    block: std::sync::Mutex<Option<((u64, (u32, u32, u32, u32)), std::sync::Arc<Proxy>)>>,
+    render: nv_process::RenderCache,
+}
+
+impl HqCache {
+    #[cfg(test)]
+    pub fn repairs(&self) -> usize {
+        self.render.repairs()
+    }
+}
+
+/// `w × h` linear RGB with `k × k` pixels averaged into one.
+fn averaged(px: Vec<f32>, w: usize, h: usize, k: usize) -> (Vec<f32>, usize, usize) {
+    if k <= 1 {
+        return (px, w, h);
+    }
+    let (ow, oh) = (w.div_ceil(k), h.div_ceil(k));
+    let mut out = Vec::with_capacity(ow * oh * 3);
+    for y in 0..oh {
+        for x in 0..ow {
+            let (x1, y1) = (((x + 1) * k).min(w), ((y + 1) * k).min(h));
+            let mut sum = [0f32; 3];
+            for yy in y * k..y1 {
+                for p in px[(yy * w + x * k) * 3..(yy * w + x1) * 3].as_chunks::<3>().0 {
+                    (0..3).for_each(|c| sum[c] += p[c]);
+                }
+            }
+            let n = ((x1 - x * k) * (y1 - y * k)) as f32;
+            out.extend(sum.map(|s| s / n));
+        }
+    }
+    (out, ow, oh)
+}
+
 impl Window {
     /// The HQ picture, laid over the canvas under the frame and the brush
     /// strokes. It is not clickable: the canvas under it still gets the pointer.
@@ -194,18 +259,75 @@ impl Window {
     pub(super) fn set_hq(&self, on: bool) {
         self.imp().hq_on.set(on);
         if !on {
-            if let Some(p) = self.imp().hq_picture.borrow().as_ref() {
-                p.set_visible(false);
-            }
+            self.hide_hq();
             self.imp().hq_gen.set(self.imp().hq_gen.get() + 1);
+            self.update_sharp_note();
         } else {
+            if self.angle().abs() >= 0.005 {
+                self.show_toast(tr("The full-quality view needs the straightening set to zero"));
+            } else if self.imp().zoom.get().is_none() {
+                self.show_toast(tr("Zoom in for the full-quality view"));
+            }
             self.schedule_hq();
+        }
+    }
+
+    fn hide_hq(&self) {
+        if let Some(p) = self.imp().hq_picture.borrow().as_ref() {
+            p.set_visible(false);
+        }
+        self.imp().hq_shown.take();
+    }
+
+    /// The canvas has a newer picture: an HQ view with other tones or colours
+    /// must not cover it. One that differs in sharpening only may stay until
+    /// its successor is ready, or it would flicker at every step.
+    pub(super) fn drop_outdated_hq(&self) {
+        let imp = self.imp();
+        let same = match (imp.hq_shown.borrow().as_ref(), imp.proc_params.borrow().as_ref()) {
+            (Some((_, shown)), Some(now)) => ProcessParams { detail: now.detail.clone(), ..shown.clone() } == *now,
+            _ => return,
+        };
+        if !same {
+            self.hide_hq();
+        }
+    }
+
+    /// Whether the canvas can show what the filters do to the scan at this
+    /// zoom, and why not if it cannot.
+    fn update_sharp_note(&self) {
+        let imp = self.imp();
+        let Some(row) = imp.usm_rows.borrow().as_ref().map(|r| r.0.clone()) else { return };
+        // From about half a pixel up, the copy shows it well enough.
+        let reduced = match (imp.proxy.borrow().as_ref(), imp.proc_params.borrow().as_ref()) {
+            (Some(p), Some(params)) => p.factor > 1 && params.detail.usm_radius(p.factor) < 0.6,
+            _ => false,
+        };
+        let note = if !reduced || !row.is_active() {
+            ""
+        } else if self.angle().abs() >= 0.005 {
+            tr("Turn on 1:1 at the bottom to see the full effect")
+        } else if !imp.hq_on.get() {
+            tr("Turn on HQ at the bottom and zoom in to see the full effect")
+        } else if self.hq_view().is_none() {
+            tr("Zoom in to see the full effect")
+        } else {
+            ""
+        };
+        if row.subtitle().as_deref().unwrap_or("") != note {
+            row.set_subtitle(note);
         }
     }
 
     /// The view scrolled, zoomed or changed: render the visible region soon.
     pub(super) fn schedule_hq(&self) {
         let imp = self.imp();
+        self.update_sharp_note();
+        // Zoomed or turned, the picture that is there is in the wrong place.
+        let moved = imp.hq_shown.borrow().as_ref().is_some_and(|(p, _)| Some(p.zoom) != imp.zoom.get() || p.orientation != self.orientation());
+        if moved || self.angle().abs() >= 0.005 {
+            self.hide_hq();
+        }
         if !imp.hq_on.get() {
             return;
         }
@@ -213,7 +335,7 @@ impl Window {
             id.remove();
         }
         let weak = self.downgrade();
-        let id = glib::timeout_add_local_once(Duration::from_millis(180), move || {
+        let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
             if let Some(win) = weak.upgrade() {
                 let _ = win.imp().hq_timer.take();
                 win.update_hq();
@@ -222,61 +344,77 @@ impl Window {
         *imp.hq_timer.borrow_mut() = Some(id);
     }
 
-    fn update_hq(&self) {
+    /// The part of the scan on screen, and where it goes on the canvas, if the
+    /// quick picture leaves out something that would be seen there. It is made
+    /// from a copy that may be smaller than the scan, without noise reduction.
+    fn hq_view(&self) -> Option<((u32, u32, u32, u32), HqPlace)> {
         let imp = self.imp();
-        let hide = || {
-            if let Some(p) = imp.hq_picture.borrow().as_ref() {
-                p.set_visible(false);
-            }
-        };
-        let (Some(proxy), Some(params), Some(scroll), Some((iw, ih))) =
-            (imp.proxy.borrow().clone(), imp.proc_params.borrow().clone(), imp.canvas_scroll.borrow().clone(), self.canvas_image_size())
-        else {
-            return hide();
-        };
-        // Only where each scan pixel is at least a screen pixel: below that the
-        // ordinary preview already shows more than the eye can use.
         if self.angle().abs() >= 0.005 {
-            hide();
-            self.show_toast(tr("The full-quality view needs the straightening set to zero"));
-            return;
+            return None;
         }
-        let Some(z) = imp.zoom.get().filter(|z| *z >= 1.0) else {
-            hide();
-            self.show_toast(tr("Zoom to 1:1 or more for the full-quality view"));
-            return;
-        };
+        let (z, scroll, (iw, ih)) = (imp.zoom.get()?, imp.canvas_scroll.borrow().clone()?, self.canvas_image_size()?);
+        let factor = imp.proxy.borrow().as_ref()?.factor.max(1) as f64;
+        let noise = imp.proc_params.borrow().as_ref()?.detail.noise != nv_process::NoiseLevel::Off;
+        if !(factor > 1.0 && z * factor > 1.01 || noise && z >= 1.0) {
+            return None;
+        }
         // The visible part of the picture, in pixels of the picture as shown.
         let (hadj, vadj) = (scroll.hadjustment(), scroll.vadjustment());
         let (fw, fh) = (iw * z, ih * z);
         let (vx, vy) = (hadj.value().max(0.0).min((fw - hadj.page_size()).max(0.0)), vadj.value().max(0.0).min((fh - vadj.page_size()).max(0.0)));
         let (vw, vh) = (hadj.page_size().min(fw), vadj.page_size().min(fh));
-        let (dx0, dy0, dw, dh) = (vx / z, vy / z, vw / z, vh / z);
+        // Whole pixels, so that the picture lands exactly on the one under it.
+        let (dx0, dy0) = ((vx / z).floor(), (vy / z).floor());
+        let (dx1, dy1) = (((vx + vw) / z).ceil().min(iw), ((vy + vh) / z).ceil().min(ih));
+        let (dw, dh) = (dx1 - dx0, dy1 - dy0);
         if dw * dh > HQ_MAX_PIXELS || dw < 8.0 || dh < 8.0 {
-            hide();
-            return;
+            return None;
         }
         // The same region of the scan.
         let o = self.orientation();
-        let r = o.rect_to_source([dx0 / iw, dy0 / ih, (dx0 + dw) / iw, (dy0 + dh) / ih]);
-        let Some((sw, sh)) = self.scan_image_size() else { return };
-        let (x0, y0) = ((r[0] * sw).floor().max(0.0) as u32, (r[1] * sh).floor().max(0.0) as u32);
-        let (x1, y1) = (((r[2] * sw).ceil() as u32).min(sw as u32), ((r[3] * sh).ceil() as u32).min(sh as u32));
-        if x1 <= x0 || y1 <= y0 {
-            return hide();
-        }
-        // Where it goes on the zoomed canvas, and how big.
-        if let Some(p) = imp.hq_picture.borrow().as_ref() {
-            let (ox, oy, ow, oh) = (dx0.floor(), dy0.floor(), dw.ceil().min(iw - dx0.floor()), dh.ceil().min(ih - dy0.floor()));
-            p.set_margin_start((ox * z) as i32);
-            p.set_margin_top((oy * z) as i32);
-            p.set_size_request((ow * z) as i32, (oh * z) as i32);
-        }
-        self.render_in_background((x0, y0, x1 - x0, y1 - y0), proxy, params, o, true);
+        let r = o.rect_to_source([dx0 / iw, dy0 / ih, dx1 / iw, dy1 / ih]);
+        let (sw, sh) = self.scan_image_size()?;
+        let (x0, y0) = ((r[0] * sw).round().max(0.0) as u32, (r[1] * sh).round().max(0.0) as u32);
+        let (x1, y1) = ((r[2] * sw).round().min(sw) as u32, (r[3] * sh).round().min(sh) as u32);
+        let px = |v: f64| (v * z).round() as i32;
+        let place = HqPlace { zoom: z, orientation: o, margin: (px(dx0), px(dy0)), size: (px(dx1) - px(dx0), px(dy1) - px(dy0)) };
+        (x1 > x0 && y1 > y0).then_some(((x0, y0, x1 - x0, y1 - y0), place))
     }
 
-    fn show_hq(&self, w: usize, h: usize, rgb: &[u8]) {
-        let Some(pic) = self.imp().hq_picture.borrow().clone() else { return };
+    fn update_hq(&self) {
+        let imp = self.imp();
+        self.update_sharp_note();
+        let (Some(proxy), Some(params), Some((block, place))) = (imp.proxy.borrow().clone(), imp.proc_params.borrow().clone(), self.hq_view()) else {
+            // The memory it needs is worth having back.
+            imp.hq_cache.take();
+            return self.hide_hq();
+        };
+        if imp.hq_shown.borrow().as_ref().is_some_and(|(p, shown)| *p == place && *shown == params) {
+            return;
+        }
+        // The quick picture first, and one full-quality render at a time.
+        if imp.render_busy.get() || imp.render_timer.borrow().is_some() {
+            return self.schedule_hq();
+        }
+        if imp.hq_busy.get() {
+            imp.hq_gen.set(imp.hq_gen.get().wrapping_add(1));
+            imp.hq_dirty.set(true);
+            return;
+        }
+        self.render_in_background(block, proxy, params, place.orientation, Some(place));
+    }
+
+    fn show_hq(&self, place: HqPlace, params: ProcessParams, w: usize, h: usize, rgb: &[u8]) {
+        let imp = self.imp();
+        let Some(pic) = imp.hq_picture.borrow().clone() else { return };
+        // Changed meanwhile: its successor is on the way.
+        if imp.zoom.get() != Some(place.zoom) || self.orientation() != place.orientation || imp.proc_params.borrow().as_ref() != Some(&params) {
+            return self.schedule_hq();
+        }
+        pic.set_margin_start(place.margin.0);
+        pic.set_margin_top(place.margin.1);
+        pic.set_size_request(place.size.0, place.size.1);
+        imp.hq_shown.replace(Some((place, params)));
         let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         let texture = gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(rgba), w * 4);
         pic.set_paintable(Some(texture.upcast_ref::<gdk::Paintable>()));
@@ -295,6 +433,7 @@ fn render_block(
     cached: Option<(u64, ProcessParams, ProcessParams)>,
     in_memory: Option<nv_image::FrameBuf>,
     path: Option<std::path::PathBuf>,
+    scan: (u32, u32),
     (rx0, ry0, rw, rh): (u32, u32, u32, u32),
     (x0, y0, bw, bh): (u32, u32, u32, u32),
     orientation: nv_process::Orientation,
@@ -304,29 +443,49 @@ fn render_block(
     // in-memory buffer was cut to the picture when it was loaded, so it does
     // not.
     (ax, ay): (u32, u32),
+    cache: Option<&HqCache>,
+    shrink: usize,
 ) -> Option<((u64, ProcessParams, ProcessParams), usize, usize, Vec<u8>)> {
-    let region = match in_memory {
-        Some(r) => r,
-        None => RawReader::region(&path?, rx0 + ax, ry0 + ay, rw, rh).ok()?,
+    let key = (proxy.id, (rx0, ry0, rw, rh));
+    let kept = cache.and_then(|c| c.block.lock().ok()?.as_ref().filter(|(k, _)| *k == key).map(|(_, b)| b.clone()));
+    let block = match kept {
+        Some(b) => b,
+        None => {
+            let region = match in_memory {
+                Some(r) => r,
+                None => RawReader::region(&path?, rx0 + ax, ry0 + ay, rw, rh).ok()?,
+            };
+            if region.width == 0 {
+                return None;
+            }
+            // Brush strokes and local contrast are kept for the whole scan: say where this is.
+            let block = Proxy::from_raw_region(&region, 0, 0, region.width as usize, region.effective_height() as usize)
+                .placed((rx0 as usize, ry0 as usize), (scan.0 as usize, scan.1 as usize));
+            let block = std::sync::Arc::new(block);
+            if let Some(mut slot) = cache.and_then(|c| c.block.lock().ok()) {
+                *slot = Some((key, block.clone()));
+            }
+            block
+        }
     };
-    if region.width == 0 {
-        return None;
-    }
     let frozen = match cached {
         Some((id, p, f)) if id == proxy.id && p == *params => f,
         _ => freeze(proxy, params),
     };
-    let block = Proxy::from_raw_region(&region, 0, 0, region.width as usize, region.effective_height() as usize);
-    let toned = nv_process::render_toned(&block, &frozen);
+    let toned = match cache {
+        Some(c) => nv_process::render_toned_cached(&block, &frozen, &c.render),
+        None => nv_process::render_toned(&block, &frozen),
+    };
 
     // Cut the block out of the region that was rendered with context around it.
     let (ox, oy) = ((x0 - rx0) as usize, (y0 - ry0) as usize);
-    let (cw, ch) = (bw.min(region.width - ox as u32) as usize, bh.min(region.effective_height() - oy as u32) as usize);
+    let (cw, ch) = ((bw as usize).min(block.width - ox), (bh as usize).min(block.height - oy));
     let mut cut = Vec::with_capacity(cw * ch * 3);
     for y in 0..ch {
-        let row = ((oy + y) * region.width as usize + ox) * 3;
+        let row = ((oy + y) * block.width + ox) * 3;
         cut.extend_from_slice(&toned[row..row + cw * 3]);
     }
+    let (cut, cw, ch) = averaged(cut, cw, ch, shrink);
     let rgb = nv_process::encode_srgb8(&cut);
     let (w, h, rgb) = orientation.apply(&rgb, cw, ch, 3);
     Some(((proxy.id, params.clone(), frozen), w, h, rgb))
@@ -361,7 +520,7 @@ mod tests {
         let (rx0, ry0) = (x0 - MARGIN, y0 - MARGIN);
         let (rw, rh) = (bw + 2 * MARGIN, bh + 2 * MARGIN);
         for o in [Orientation::IDENTITY, Orientation { rotation: 1, flip_h: true, flip_v: false }] {
-            let (_, w, h, got) = render_block(&proxy, &params, None, Some(raw.crop(rx0, ry0, rw, rh)), None, (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (0, 0)).expect("a block");
+            let (_, w, h, got) = render_block(&proxy, &params, None, Some(raw.crop(rx0, ry0, rw, rh)), None, (raw.width, raw.effective_height()), (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (0, 0), None, 1).expect("a block");
             assert_eq!(o.output_size(bw as usize, bh as usize), (w, h), "{o:?}");
 
             // The same block, cut from the whole picture rendered at once.
@@ -405,14 +564,52 @@ mod tests {
 
         // Read from the file, which still holds the holder: the offset is the
         // only thing that puts the block in the right place.
-        let (_, w, h, from_disk) = render_block(&picture, &params, None, None, Some(path), (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (ax, ay)).expect("a block from the file");
+        let (_, w, h, from_disk) = render_block(&picture, &params, None, None, Some(path), (pw, ph), (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (ax, ay), None, 1).expect("a block from the file");
         // The same block from the buffer the window keeps, already cut.
         let (_, _, _, from_memory) =
-            render_block(&picture, &params, None, Some(cut.crop(rx0, ry0, rw, rh)), None, (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (ax, ay)).expect("a block from memory");
+            render_block(&picture, &params, None, Some(cut.crop(rx0, ry0, rw, rh)), None, (pw, ph), (rx0, ry0, rw, rh), (x0, y0, bw, bh), o, (ax, ay), None, 1).expect("a block from memory");
 
         assert_eq!((w, h), (bw as usize, bh as usize));
         let worst = from_disk.iter().zip(&from_memory).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
         assert!(worst <= 1, "the loupe reads {worst} levels away from where the canvas is looking");
+    }
+
+    /// Local contrast and brush strokes belong to a place in the scan, and
+    /// sharpening again neither reads nor converts the block again.
+    #[test]
+    fn a_block_knows_its_place_and_is_kept_while_it_is_sharpened() {
+        let raw = tulip();
+        let proxy = Arc::new(Proxy::from_raw(&raw, nv_process::DEFAULT_PROXY_PIXELS));
+        let mut params = default_params_for(&builtin_profiles()[0]);
+        params.dust.mode = DustMode::Mark;
+        // Only the stroke: what the detector finds depends on how much it sees.
+        params.image_type = nv_process::ImageType::BwNegative;
+        params.dust.method = nv_process::DustMethod::Infrared;
+        params.dust.include = vec![nv_process::Stroke { points: vec![[0.5, 0.5]], radius: 0.02 }];
+        params.detail.local_contrast = 60.0;
+        let (block, scan) = ((raw.width / 2 - 60, raw.effective_height() / 2 - 50, 120u32, 100u32), (raw.width, raw.effective_height()));
+        let read = (block.0 - MARGIN, block.1 - MARGIN, block.2 + 2 * MARGIN, block.3 + 2 * MARGIN);
+        let cache = HqCache::default();
+        let show = |params: &ProcessParams, source: Option<nv_image::FrameBuf>, shrink| {
+            render_block(&proxy, params, None, source, None, scan, read, block, Orientation::IDENTITY, (0, 0), Some(&cache), shrink)
+        };
+        let source = || Some(raw.crop(read.0, read.1, read.2, read.3));
+        let whole = nv_process::render_toned(&Proxy::from_raw(&raw, usize::MAX), &freeze(&proxy, &params));
+        let mut cut = Vec::new();
+        for y in block.1..block.1 + block.3 {
+            cut.extend_from_slice(&whole[((y * raw.width + block.0) * 3) as usize..][..block.2 as usize * 3]);
+        }
+        let (_, _, _, got) = show(&params, source(), 1).unwrap();
+        let worst = got.iter().zip(nv_process::encode_srgb8(&cut)).map(|(a, b)| (*a as i32 - b as i32).abs()).max().unwrap();
+        assert!(worst <= 1, "{worst} levels away from the whole picture");
+
+        params.detail.usm = UsmParams { enabled: true, amount: 300.0, radius: 1.4, threshold: 0 };
+        let (_, w, h, sharper) = show(&params, None, 1).expect("the block was kept");
+        assert_eq!((w, h, cache.repairs(), cache.render.conversions()), (120, 100, 1, 1));
+        assert_ne!(sharper, got);
+        let (_, w, h, smaller) = show(&params, None, 2).unwrap();
+        assert_eq!((w, h, smaller.len()), (60, 50, 60 * 50 * 3));
+        assert_eq!(averaged(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5], 3, 1, 2), (vec![0.5; 6], 2, 1));
     }
 
     #[test]
@@ -421,8 +618,21 @@ mod tests {
         let proxy = Arc::new(Proxy::from_raw(&raw, nv_process::DEFAULT_PROXY_PIXELS));
         let params = default_params_for(&builtin_profiles()[0]);
         assert!(
-            render_block(&proxy, &params, None, Some(raw.crop(5000, 5000, 100, 100)), None, (5000, 5000, 100, 100), (5000, 5000, 100, 100), Orientation::IDENTITY, (0, 0))
-                .is_none()
+            render_block(
+                &proxy,
+                &params,
+                None,
+                Some(raw.crop(5000, 5000, 100, 100)),
+                None,
+                (raw.width, raw.effective_height()),
+                (5000, 5000, 100, 100),
+                (5000, 5000, 100, 100),
+                Orientation::IDENTITY,
+                (0, 0),
+                None,
+                1
+            )
+            .is_none()
         );
     }
 }

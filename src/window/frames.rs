@@ -282,6 +282,8 @@ impl Window {
         imp.aperture.set(None);
         imp.film_base_ready.set(false);
         imp.loupe_frozen.borrow_mut().take();
+        imp.hq_shown.take();
+        imp.hq_cache.take();
         imp.loupe_pointer.set(None);
         if let Some(pic) = imp.hq_picture.borrow().as_ref() {
             pic.set_paintable(None::<&gdk::Paintable>);

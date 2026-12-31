@@ -197,9 +197,23 @@ pub fn render_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache)
         levels.iter_mut().zip(part).for_each(|(sum, n)| *sum += n);
     }
 
+    Rendered { rgb: encode_output(&finish(proxy, &converted, params, Quality::Preview), false), levels }
+}
+
+/// [`render_toned`] through a [`RenderCache`], for a view that is rendered
+/// again and again while its filters are being set.
+pub fn render_toned_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache) -> Vec<f32> {
+    if proxy.is_empty() {
+        return Vec::new();
+    }
+    finish(proxy, &converted(proxy, params, cache), params, Quality::Full)
+}
+
+/// Everything after stage 4, in linear light.
+fn finish(proxy: &Proxy, converted: &Converted, params: &ProcessParams, quality: Quality) -> Vec<f32> {
     let mut toned = tone::apply_tone(&converted.pixels, &params.tone);
     colour::apply(&mut toned, &params.colour);
-    detail::apply(&mut toned, proxy.width, proxy.height, &params.detail, proxy.factor, Quality::Preview, Placement { origin: proxy.origin, full: proxy.full });
+    detail::apply(&mut toned, proxy.width, proxy.height, &params.detail, proxy.factor, quality, Placement { origin: proxy.origin, full: proxy.full });
     // B&W is one grey channel; collapse it before painting, or the marks go grey too.
     let grey = params.image_type == ImageType::BwNegative || params.colour.grey.enabled;
     if grey {
@@ -208,7 +222,7 @@ pub fn render_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCache)
     if let Some(mask) = &converted.mask {
         paint_marks(&mut toned, mask, params.dust.mark);
     }
-    Rendered { rgb: encode_output(&toned, false), levels }
+    toned
 }
 
 /// The stage 4 result and, in Mark mode, what dust detection found.
@@ -474,17 +488,8 @@ pub fn render_toned_q(proxy: &Proxy, params: &ProcessParams, quality: Quality) -
     if proxy.is_empty() {
         return Vec::new();
     }
-    let (converted, mask) = convert_stage(proxy, params);
-    let mut toned = tone::apply_tone(&converted, &params.tone);
-    colour::apply(&mut toned, &params.colour);
-    detail::apply(&mut toned, proxy.width, proxy.height, &params.detail, proxy.factor, quality, Placement { origin: proxy.origin, full: proxy.full });
-    if params.image_type == ImageType::BwNegative || params.colour.grey.enabled {
-        grey_stage(&mut toned, params);
-    }
-    if let Some(mask) = &mask {
-        paint_marks(&mut toned, mask, params.dust.mark);
-    }
-    toned
+    let (pixels, mask) = convert_stage(proxy, params);
+    finish(proxy, &Converted { pixels, mask }, params, quality)
 }
 
 /// The sRGB opto-electronic transfer function: linear light to encoded value.

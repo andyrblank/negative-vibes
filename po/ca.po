@@ -854,8 +854,8 @@ msgstr "Perfil creat amb una carta IT8 per a diapositives. Els rodets nous faran
 msgid "From the open scan of film base and a step wedge"
 msgstr "Amb l’escaneig obert de la base de la pel·lícula i la falca de grisos"
 
-msgid "Full-quality view of what is on screen, at 1:1 or more"
-msgstr "Mostra amb la màxima qualitat a una ampliació del 100 % o superior"
+msgid "Show what is on screen at full quality when zoomed in"
+msgstr "Mostra a màxima qualitat el que hi ha en pantalla en ampliar"
 
 msgid "Gamma"
 msgstr "Gamma"
@@ -1484,8 +1484,8 @@ msgstr "Pots enviar les fotos a Google Fotos en exportar-les. El Negative Vibes 
 msgid "Pixels"
 msgstr "Píxels"
 
-msgid "Pixels of the finished picture"
-msgstr "Píxels de la imatge final"
+msgid "Pixels at 1200 dpi, adjusted to the resolution of the scan"
+msgstr "Píxels a 1200 ppp, ajustats a la resolució de l'escaneig"
 
 msgid "Place or address"
 msgstr "Lloc o adreça"
@@ -2333,8 +2333,8 @@ msgstr "Apropa"
 msgid "Zoom out"
 msgstr "Allunya"
 
-msgid "Zoom to 1:1 or more for the full-quality view"
-msgstr "Amplia al 100 % o més per veure la imatge a màxima qualitat"
+msgid "Zoom in for the full-quality view"
+msgstr "Amplia per veure la imatge a màxima qualitat"
 
 msgid "\nAfter each scan, advance the film and choose the final scan in the banner. A preview runs first."
 msgstr "\nDesprés de cada escaneig, avança la pel·lícula i tria l’escaneig final a l’avís. Primer es genera una vista prèvia."
@@ -2524,3 +2524,12 @@ msgstr "S’està actualitzant la imatge. Espereu…"
 
 msgid "{name} is starting. Just after it was switched on, this can take about 15 seconds."
 msgstr "{name} s’està iniciant. Acabat d’encendre, pot trigar uns 15 segons."
+
+msgid "Turn on 1:1 at the bottom to see the full effect"
+msgstr "Activa 1:1 a baix per veure tot l'efecte"
+
+msgid "Turn on HQ at the bottom and zoom in to see the full effect"
+msgstr "Activa HQ a baix i amplia per veure tot l'efecte"
+
+msgid "Zoom in to see the full effect"
+msgstr "Amplia per veure tot l'efecte"

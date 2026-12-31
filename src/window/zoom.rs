@@ -95,6 +95,12 @@ impl Window {
                     win.schedule_hq();
                 }
             });
+            let weak = self.downgrade();
+            adj.connect_page_size_notify(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.schedule_hq();
+                }
+            });
         }
         let actions: [(&str, fn(&Window)); 4] =
             [("zoom-in", |w| w.zoom_by(STEP)), ("zoom-out", |w| w.zoom_by(1.0 / STEP)), ("zoom-fit", |w| w.set_zoom(None)), ("zoom-100", |w| w.set_zoom(Some(1.0)))];

@@ -14,11 +14,16 @@ pub struct UsmParams {
     pub enabled: bool,
     /// How much of the difference is added back, in percent (F§6 "Power").
     pub amount: f32,
-    /// Blur radius in pixels of the finished picture.
+    /// Blur radius in pixels of a scan at [`RADIUS_DPI`]. A scan with more
+    /// pixels gets a radius of as many more, so that the same setting looks the
+    /// same whatever the frame was scanned at.
     pub radius: f32,
     /// Differences smaller than this many 8-bit levels are left alone.
     pub threshold: u8,
 }
+
+/// The resolution the sharpening radius is counted at.
+pub const RADIUS_DPI: f32 = 1200.0;
 
 impl Default for UsmParams {
     fn default() -> Self {
@@ -48,6 +53,10 @@ pub struct DetailParams {
     /// measured again when needed.
     #[serde(skip)]
     pub aaco: Option<AacoGrid>,
+    /// What the scan was made at, or `None` when nothing recorded it. It
+    /// belongs to the scan, not to the look, and is not saved with it.
+    #[serde(skip)]
+    pub scan_dpi: Option<u32>,
 }
 
 /// How much work a render may do.
@@ -62,6 +71,13 @@ pub enum Quality {
 impl DetailParams {
     pub fn is_off(&self) -> bool {
         !self.usm.enabled && self.noise == NoiseLevel::Off && self.local_contrast <= 0.0
+    }
+
+    /// The unsharp mask's radius in pixels of a picture that has one pixel for
+    /// every `factor` of the scan.
+    pub fn usm_radius(&self, factor: usize) -> f32 {
+        let scale = self.scan_dpi.filter(|d| *d > 0).map_or(1.0, |d| d as f32 / RADIUS_DPI);
+        self.usm.radius * scale / factor.max(1) as f32
     }
 }
 
@@ -151,9 +167,10 @@ const PATCH: isize = 1;
 /// Pixels around a tile that the detail filters need to see, at `factor`
 /// scan pixels per picture pixel. Zero when they are off.
 pub fn margin(detail: &DetailParams, factor: usize) -> usize {
-    let usm = if detail.usm.enabled { (3.0 * detail.usm.radius / factor.max(1) as f32).ceil() as usize + 1 } else { 0 };
+    let usm = if detail.usm.enabled { (3.0 * detail.usm_radius(factor)).ceil() as usize + 1 } else { 0 };
     let nlm = if detail.noise != NoiseLevel::Off { (SEARCH + PATCH) as usize + 1 } else { 0 };
-    usm.max(nlm)
+    // One after the other: sharpening looks at pixels the noise reduction made.
+    usm + nlm
 }
 
 // ── sRGB encoding, by table ───────────────────────────────────────────────────
@@ -202,10 +219,9 @@ fn gaussian(a: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
 }
 
 /// Sharpen luminance `y` (0..1, encoded) in place.
-fn unsharp(y: &mut [f32], w: usize, h: usize, usm: &UsmParams, factor: usize) {
+fn unsharp(y: &mut [f32], w: usize, h: usize, usm: &UsmParams, sigma: f32) {
     // A proxy is smaller than the scan: the radius shrinks with it, and below
     // a third of a pixel there is nothing left to see.
-    let sigma = usm.radius / factor.max(1) as f32;
     if sigma < 0.3 || usm.amount <= 0.0 {
         return;
     }
@@ -321,6 +337,27 @@ pub fn apply(toned: &mut [f32], w: usize, h: usize, detail: &DetailParams, facto
     if (!detail.usm.enabled && !noise && !local) || w < 4 || h < 4 || toned.len() < w * h * 3 {
         return;
     }
+    // Strips side by side, each with the rows around it that the filters look
+    // at. Local contrast measures the whole picture unless it already has a grid.
+    const MIN_ROWS: usize = 32;
+    let strips = crate::par::threads().min(h / MIN_ROWS);
+    if strips > 1 && w * h > 20_000 && (!local || detail.aaco.is_some()) {
+        let (rows, around) = (h.div_ceil(strips), margin(detail, factor));
+        let starts: Vec<usize> = (0..h).step_by(rows).collect();
+        let done = crate::par::map_items(&starts, |&y0| {
+            let y1 = (y0 + rows).min(h);
+            let (top, bottom) = (y0.saturating_sub(around), (y1 + around).min(h));
+            let mut strip = toned[top * w * 3..bottom * w * 3].to_vec();
+            let place = Placement { origin: (place.origin.0, place.origin.1 + top * factor.max(1)), full: place.full };
+            apply(&mut strip, w, bottom - top, detail, factor, quality, place);
+            strip.truncate((y1 - top) * w * 3);
+            strip.split_off((y0 - top) * w * 3)
+        });
+        for (y0, strip) in starts.into_iter().zip(done) {
+            toned[y0 * w * 3..][..strip.len()].copy_from_slice(&strip);
+        }
+        return;
+    }
     let n = w * h;
 
     // Luminance and colour differences of the encoded picture.
@@ -371,7 +408,7 @@ pub fn apply(toned: &mut [f32], w: usize, h: usize, detail: &DetailParams, facto
         }
     }
     if detail.usm.enabled {
-        unsharp(&mut y, w, h, &detail.usm, factor);
+        unsharp(&mut y, w, h, &detail.usm, detail.usm_radius(factor));
     }
 
     for i in 0..n {
@@ -453,6 +490,43 @@ mod tests {
             p.iter().zip(&base).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max)
         };
         assert!(strength_of(300.0) > strength_of(100.0));
+    }
+
+    /// The same edge, scanned at 1200 and at 4800 dpi, is sharpened alike.
+    #[test]
+    fn the_radius_follows_the_resolution_of_the_scan() {
+        let halo = |dpi: Option<u32>, k: usize| {
+            let (w, h) = (96 * k, 40);
+            let mut p: Vec<f32> = (0..w * h).flat_map(|i| [decode(if i % w < 48 * k { 0.3 } else { 0.6 }); 3]).collect();
+            let params = DetailParams { scan_dpi: dpi, ..usm(150.0, 1.4, 0) };
+            apply(&mut p, w, h, &params, 1, Quality::Full, Placement { origin: (0, 0), full: (w, h) });
+            // Mean overshoot beside the edge over three pixels of the 1200 dpi scan.
+            let at = 20 * w + 48 * k;
+            p[at * 3..(at + 3 * k) * 3].iter().map(|v| encode(*v) - 0.6).sum::<f32>() / (9 * k) as f32
+        };
+        let (low, high) = (halo(Some(1200), 1), halo(Some(4800), 4));
+        assert!(low > 0.02 && (high / low - 1.0).abs() < 0.2, "{low} against {high}");
+        assert_eq!(halo(None, 1), low, "a scan that does not say keeps the radius as it is");
+        let p = DetailParams { scan_dpi: Some(4800), ..usm(150.0, 1.4, 0) };
+        assert_eq!((p.usm_radius(1), p.usm_radius(4)), (5.6, 1.4));
+        assert!(margin(&p, 1) >= 17);
+    }
+
+    #[test]
+    fn strips_side_by_side_give_the_same_picture() {
+        let (w, h) = (301, 257);
+        let picture: Vec<f32> = (0..w * h * 3).map(|i| ((i * 7919) % 1009) as f32 / 1009.0).collect();
+        let place = Placement { origin: (40, 60), full: (900, 800) };
+        for (radius, noise, factor) in [(1.4, NoiseLevel::Off, 1), (6.0, NoiseLevel::Medium, 1), (3.0, NoiseLevel::Off, 2)] {
+            let mut params = usm(180.0, radius, 2);
+            params.noise = noise;
+            params.local_contrast = 40.0;
+            params.aaco = Some(measure_grid(&picture, w, h));
+            let (mut split, mut whole) = (picture.clone(), picture.clone());
+            apply(&mut split, w, h, &params, factor, Quality::Full, place);
+            crate::par::as_worker(|| apply(&mut whole, w, h, &params, factor, Quality::Full, place));
+            assert!(split == whole, "radius {radius}, {noise:?}, factor {factor}");
+        }
     }
 
     #[test]

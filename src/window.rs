@@ -65,6 +65,12 @@ pub(crate) mod imp {
         pub hq_on: Cell<bool>,
         pub hq_picture: RefCell<Option<gtk::Picture>>,
         pub hq_gen: Cell<u32>,
+        /// A full-quality render is running, and whether another is wanted after it.
+        pub hq_busy: Cell<bool>,
+        pub hq_dirty: Cell<bool>,
+        /// Where the full-quality picture on the canvas lies, and its settings.
+        pub hq_shown: RefCell<Option<(super::loupe::HqPlace, nv_process::ProcessParams)>>,
+        pub hq_cache: RefCell<std::sync::Arc<super::loupe::HqCache>>,
         pub hq_timer: RefCell<Option<glib::SourceId>>,
         pub loupe_frame: RefCell<Option<gtk::Frame>>,
         pub loupe_picture: RefCell<Option<gtk::Picture>>,
@@ -587,7 +593,8 @@ impl Window {
         bottom_bar.append(&self.build_navigator());
         bottom_bar.append(&densi_label);
         *self.imp().densi_label.borrow_mut() = Some(densi_label);
-        let hq_btn = gtk::ToggleButton::builder().label(tr("HQ")).tooltip_text(tr("Full-quality view of what is on screen, at 1:1 or more")).margin_start(6).build();
+        let hq_btn = gtk::ToggleButton::builder().label(tr("HQ")).tooltip_text(tr("Show what is on screen at full quality when zoomed in")).margin_start(6).active(true).build();
+        self.imp().hq_on.set(true);
         let weak = self.downgrade();
         hq_btn.connect_toggled(move |b| {
             if let Some(win) = weak.upgrade() {
@@ -1368,7 +1375,7 @@ impl Window {
         let usm_amount = adw::SpinRow::builder().title(tr("Amount")).subtitle(tr("Percent")).adjustment(&gtk::Adjustment::new(150.0, 0.0, 500.0, 10.0, 50.0, 0.0)).build();
         let usm_radius = adw::SpinRow::builder()
             .title(tr("Radius"))
-            .subtitle(tr("Pixels of the finished picture"))
+            .subtitle(tr("Pixels at 1200 dpi, adjusted to the resolution of the scan"))
             .adjustment(&gtk::Adjustment::new(1.4, 0.3, 10.0, 0.1, 0.5, 0.0))
             .digits(1)
             .build();

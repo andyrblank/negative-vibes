@@ -854,8 +854,8 @@ msgstr "Perfil creado con una carta IT8 para diapositivas. Los carretes nuevos u
 msgid "From the open scan of film base and a step wedge"
 msgstr "Con el escaneo abierto de la base de película y la cuña de grises"
 
-msgid "Full-quality view of what is on screen, at 1:1 or more"
-msgstr "Ver a máxima calidad con una ampliación del 100 % o superior"
+msgid "Show what is on screen at full quality when zoomed in"
+msgstr "Ver a máxima calidad lo que hay en pantalla al ampliar"
 
 msgid "Gamma"
 msgstr "Gamma"
@@ -1484,8 +1484,8 @@ msgstr "Puedes enviar las fotos a Google Fotos al exportarlas. Negative Vibes so
 msgid "Pixels"
 msgstr "Píxeles"
 
-msgid "Pixels of the finished picture"
-msgstr "Píxeles de la imagen final"
+msgid "Pixels at 1200 dpi, adjusted to the resolution of the scan"
+msgstr "Píxeles a 1200 ppp, ajustados a la resolución del escaneo"
 
 msgid "Place or address"
 msgstr "Lugar o dirección"
@@ -2333,8 +2333,8 @@ msgstr "Acercar"
 msgid "Zoom out"
 msgstr "Alejar"
 
-msgid "Zoom to 1:1 or more for the full-quality view"
-msgstr "Amplía al 100 % o más para ver la imagen a máxima calidad"
+msgid "Zoom in for the full-quality view"
+msgstr "Amplía para ver la imagen a máxima calidad"
 
 msgid "\nAfter each scan, advance the film and choose the final scan in the banner. A preview runs first."
 msgstr "\nTras cada escaneo, avanza la película y elige el escaneo final en el aviso. Primero se genera una vista previa."
@@ -2524,3 +2524,12 @@ msgstr "Actualizando la imagen. Espere…"
 
 msgid "{name} is starting. Just after it was switched on, this can take about 15 seconds."
 msgstr "{name} se está iniciando. Recién encendido, puede tardar unos 15 segundos."
+
+msgid "Turn on 1:1 at the bottom to see the full effect"
+msgstr "Activa 1:1 abajo para ver todo el efecto"
+
+msgid "Turn on HQ at the bottom and zoom in to see the full effect"
+msgstr "Activa HQ abajo y amplía para ver todo el efecto"
+
+msgid "Zoom in to see the full effect"
+msgstr "Amplía para ver todo el efecto"

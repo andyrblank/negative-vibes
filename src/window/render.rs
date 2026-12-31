@@ -167,6 +167,7 @@ impl Window {
                 && let Ok((w, h, rgb, hist, levels)) = done
             {
                 win.show_rgb8(w, h, &rgb);
+                win.drop_outdated_hq();
                 *win.imp().histogram.borrow_mut() = Some(hist);
                 *win.imp().levels.borrow_mut() = Some(levels);
                 for area in [win.imp().levels_area.borrow(), win.imp().curve_area.borrow(), win.imp().wheel_area.borrow()] {

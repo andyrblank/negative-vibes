@@ -559,8 +559,11 @@ Two views show filters at the scan's own resolution:
 
 - **Loupe:** 360 × 360 pixels around the pointer, every filter at full quality, rendered off the
   UI thread once the pointer rests; a big scan is read from disk for just that block.
-- **HQ view:** the region on screen at the scan's resolution with every filter, when zoom is 1:1
-  or more, laid over the canvas. It is off while a straighten angle is set.
+- **HQ view:** the region on screen at the scan's resolution with every filter, laid over the
+  canvas by itself whenever the zoom shows more than the proxy has (or noise reduction is on at
+  1:1) and the region is at most 8 megapixels. Below 1:1 its pixels are averaged. The block and
+  its conversion are kept, so moving a detail slider neither reads nor repairs it again. It is
+  off while a straighten angle is set.
 
 Both need a scan at the final resolution. A preview-then-scan-at-final-resolution step that
 would give a 1:1 view from a low-resolution preview is not built.
@@ -750,7 +753,7 @@ when it is rotated. Strokes belong to the frame whatever scope is selected, are 
 |---|---|
 | Frame detection | On the overscan preview (`nv-film::detect`): holder against film, gaps along the film axis, inset by an auto frame inset. Unit-tested on synthetic strips |
 | Auto adjust | Percentile black and white points and a midtone balance; no colour cast guess |
-| Unsharp mask | On luminance of the sRGB-encoded picture: Amount %, Radius in pixels of the finished picture, Threshold in 8-bit levels; the radius shrinks with a proxy's reduction |
+| Unsharp mask | On luminance of the sRGB-encoded picture: Amount %, Radius in pixels at 1200 dpi (scaled to the scan's own resolution, so a setting looks the same on any scan; as it is when the resolution is unknown), Threshold in 8-bit levels; the radius shrinks with a proxy's reduction |
 | Grain and noise | Non-local means on luminance and, harder, on colour differences; Light, Medium, Strong. Left out of the whole-frame preview and applied at 1:1 and in exports |
 | Local contrast | Contrast-limited adaptive equalisation of brightness on an 8 × 8 grid, interpolated and blended by Effect; the grid is measured once on the whole picture |
 | Densitometer | The 3 × 3 mean under the pointer: the scan's own values as percent transmission, then the rendered 8-bit values |
