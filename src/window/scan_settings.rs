@@ -230,12 +230,86 @@ impl Window {
         // Headless hooks for the hardware checks, like NV_AUTOSCAN.
         let samples = std::env::var("NV_SAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(samples);
         let long = std::env::var("NV_LONG_EXPOSURE").ok().and_then(|v| v.parse().ok()).or(long);
-        let plan =
-            nv_acquire::passes::PassPlan { samples, long_exposure: long.filter(|_| imp.device_exposure.get()), max_offset: imp.prefs.borrow().pass_align_limit }.normalised();
+        let automatic = imp.device_exposure.get() && self.manual_exposure().is_none();
+        let exposure = std::env::var("NV_EXPOSURE").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| self.scan_exposure());
+        // With the exposure measured, the long one is as long as it can be: it is there for the dense film.
+        let long = long.map(|l: f32| if automatic && exposure > 1.0 { nv_acquire::passes::MAX_EXPOSURE } else { l });
+        let plan = nv_acquire::passes::PassPlan { samples, exposure, long_exposure: long.filter(|_| imp.device_exposure.get()), max_offset: imp.prefs.borrow().pass_align_limit }
+            .normalised();
         if self.scan_dpi() > MAX_PASSES_DPI {
-            return nv_acquire::passes::PassPlan::SINGLE;
+            return nv_acquire::passes::PassPlan { exposure: plan.exposure, ..nv_acquire::passes::PassPlan::SINGLE };
         }
         plan
+    }
+
+    /// The exposure set by hand, if it is not automatic.
+    fn manual_exposure(&self) -> Option<f32> {
+        match self.imp().roll.borrow().as_ref() {
+            Some(r) => r.settings.exposure,
+            None => self.imp().exposure.get(),
+        }
+    }
+
+    /// The most light the film of frame `idx` can take, measured on its preview. `None` when
+    /// there is nothing to go by. Only colour negatives: slides and black and white film have
+    /// not been tried.
+    fn measured_exposure(&self, idx: u32) -> Option<f32> {
+        let imp = self.imp();
+        if !imp.device_exposure.get() || self.effective_params(idx).image_type != nv_process::ImageType::ColourNegative {
+            return None;
+        }
+        let path = imp.roll_root.borrow().as_ref()?.join("raw").join(imp.roll.borrow().as_ref()?.frame(idx)?.preview.as_ref()?);
+        let crop = imp.roll.borrow().as_ref()?.frame(idx)?.geometry.crop;
+        let saved = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+        let known = imp.measured_preview.borrow().as_ref().filter(|(p, t, _)| *p == path && *t == saved).map(|(_, _, proxy)| proxy.clone());
+        let proxy = match known {
+            Some(p) => p,
+            None => {
+                let proxy = std::rc::Rc::new(nv_process::Proxy::from_raw(&nv_store::RawReader::read(&path).ok()?, 1 << 20));
+                imp.measured_preview.replace(Some((path, saved, proxy.clone())));
+                proxy
+            }
+        };
+        // The crop is in the preview's own pixels, the proxy is a whole number of times smaller.
+        let size = |n: usize| (n * proxy.factor) as u32;
+        let region = crop.and_then(|c| crate::canvas_geom::crop_to_rect(c, size(proxy.width), size(proxy.height))).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        let level = nv_process::clear_film_level(&proxy, region.map(|v| v as f32))?;
+        Some(nv_process::safe_exposure(level, nv_acquire::passes::MAX_EXPOSURE))
+    }
+
+    /// The exposure the next final scan uses.
+    fn scan_exposure(&self) -> f32 {
+        let imp = self.imp();
+        // A target is measured at the exposure its profile is meant for.
+        if !imp.device_exposure.get() || imp.calibrate_after_scan.get() {
+            return 1.0;
+        }
+        self.manual_exposure().or_else(|| self.measured_exposure(imp.scan_target.get().or(self.selected())?)).unwrap_or(1.0)
+    }
+
+    /// The Automatic Exposure and Exposure rows follow the roll, the scanner and the frame.
+    fn update_exposure_rows(&self) {
+        let imp = self.imp();
+        let Some((auto, value)) = imp.exposure_rows.borrow().clone() else { return };
+        let on = imp.device_exposure.get();
+        let manual = self.manual_exposure();
+        let measured = self.selected().and_then(|i| self.measured_exposure(i));
+        let was_updating = imp.updating_ui.replace(true);
+        auto.set_visible(on);
+        auto.set_active(manual.is_none());
+        value.set_visible(on && manual.is_some());
+        if let Some(m) = manual {
+            value.set_value(m as f64);
+        }
+        imp.updating_ui.set(was_updating);
+        auto.set_subtitle(&match measured {
+            Some(m) => tr_format!("This film takes {m:.1} times the normal exposure", m = m),
+            None => tr("Measured on the preview of a colour negative; otherwise normal").to_owned(),
+        });
+        value.set_subtitle(match measured {
+            Some(m) if manual.is_some_and(|v| v > m + 0.05) => tr("Too much for this film: its clearest parts are cut off"),
+            _ => tr("Times the normal exposure"),
+        });
     }
 
     /// The resolution of the quick preview: the preference, fitted to the scanner's steps.
@@ -246,6 +320,7 @@ impl Window {
     /// The Samples and Multi-Exposure rows follow the roll and the scanner.
     pub(super) fn update_passes_rows(&self) {
         let imp = self.imp();
+        self.update_exposure_rows();
         let Some((samples, me, long)) = imp.passes_rows.borrow().clone() else { return };
         let plan = self.scan_passes();
         imp.updating_ui.set(true);
@@ -262,7 +337,8 @@ impl Window {
         drop(roll);
         imp.updating_ui.set(false);
         me.set_visible(imp.device_exposure.get());
-        long.set_visible(imp.device_exposure.get() && me.is_active());
+        // Chosen with the exposure, when that is measured.
+        long.set_visible(imp.device_exposure.get() && me.is_active() && !(self.manual_exposure().is_none() && plan.exposure > 1.0));
         let too_big = self.scan_dpi() > MAX_PASSES_DPI;
         samples.set_sensitive(!too_big);
         me.set_sensitive(!too_big);
@@ -287,7 +363,8 @@ impl Window {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         content.append(&name);
         content.append(&gtk::Image::builder().icon_name("pan-down-symbolic").pixel_size(12).build());
-        let scanner = gtk::Button::builder().child(&content).css_classes(["flat", "header-scanner"]).halign(gtk::Align::Center).visible(false).tooltip_text(tr("Choose Scanner…")).build();
+        let scanner =
+            gtk::Button::builder().child(&content).css_classes(["flat", "header-scanner"]).halign(gtk::Align::Center).visible(false).tooltip_text(tr("Choose Scanner…")).build();
         let css = gtk::CssProvider::new();
         // A line of text high, so that the header bar stays as low as it was.
         css.load_from_data(".header-scanner { min-height: 0; padding: 0 6px; }");
@@ -372,6 +449,40 @@ impl Window {
         group.add(&self.build_box_row());
         let ir = adw::SwitchRow::builder().title(tr("Capture Infrared")).subtitle(infrared_description()).visible(false).build();
         group.add(&ir);
+        let auto = adw::SwitchRow::builder().title(tr("Automatic Exposure")).visible(false).active(true).build();
+        let exposure = adw::SpinRow::builder()
+            .title(tr("Exposure"))
+            .digits(1)
+            .visible(false)
+            .adjustment(&gtk::Adjustment::new(1.0, 1.0, nv_acquire::passes::MAX_EXPOSURE as f64, 0.1, 0.5, 0.0))
+            .build();
+        group.add(&auto);
+        group.add(&exposure);
+        *self.imp().exposure_rows.borrow_mut() = Some((auto.clone(), exposure.clone()));
+        {
+            let weak = self.downgrade();
+            let apply = move |value: Option<f32>| {
+                let Some(win) = weak.upgrade() else { return };
+                let imp = win.imp();
+                if imp.updating_ui.get() {
+                    return;
+                }
+                if let Some(roll) = imp.roll.borrow_mut().as_mut() {
+                    roll.settings.exposure = value;
+                }
+                imp.exposure.set(value);
+                win.schedule_autosave();
+                win.update_scan_size();
+            };
+            let (weak, by_hand) = (self.downgrade(), apply.clone());
+            auto.connect_active_notify(move |r| {
+                let Some(win) = weak.upgrade() else { return };
+                // By hand it starts from what was measured.
+                let start = || win.selected().and_then(|i| win.measured_exposure(i)).unwrap_or(1.0);
+                by_hand((!r.is_active()).then(start));
+            });
+            exposure.connect_value_notify(move |r| apply(Some(r.value() as f32)));
+        }
         let samples = adw::SpinRow::builder().title(tr("Samples")).adjustment(&gtk::Adjustment::new(1.0, 1.0, nv_acquire::passes::MAX_SAMPLES as f64, 1.0, 1.0, 0.0)).build();
         let me = adw::SwitchRow::builder().title(tr("Multi-Exposure")).subtitle(tr("Adds a longer exposure for cleaner shadows in dense film")).visible(false).build();
         let long = adw::SpinRow::builder()

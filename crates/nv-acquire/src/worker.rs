@@ -498,18 +498,26 @@ fn do_scan(
     let ir_follows = with_ir && matches!(caps.ir, IrStyle::MultiFrame | IrStyle::Rgbi);
     let second_image = with_ir && caps.ir == IrStyle::SecondImage;
 
-    let passes = passes.normalised();
+    let mut passes = passes.normalised();
+    let exposure = caps.exposure_option.clone().filter(|n| n.starts_with("exposure"));
+    if exposure.is_none() {
+        passes.exposure = 1.0;
+    }
     if !passes.is_single() {
-        let exposure = caps.exposure_option.clone().filter(|n| n.starts_with("exposure"));
         if passes.long_exposure.is_some() && exposure.is_none() {
             let _ = evt_tx.send_blocking(ScanEvent::Error("This scanner has no exposure control, so a long exposure cannot be added. Use several samples instead.".into()));
             return;
         }
-        let ctx = MultiCtx { evt_tx, commands, ir_follows, second_image, exposure_option: exposure, passes };
+        let ctx = MultiCtx { evt_tx, commands, ir_follows, second_image, exposure_option: exposure.clone(), passes };
         if !do_multi_pass(&handle, &ctx) {
             return;
         }
-    } else if !stream_colour(&handle, evt_tx, commands, ir_follows, second_image) {
+    } else if let Some(name) = exposure.as_deref().filter(|_| passes.exposure > 1.0)
+        && let Err(e) = set_exposure(&handle, name, passes.exposure)
+    {
+        let _ = evt_tx.send_blocking(ScanEvent::Error(format!("exposure: {e}")));
+        return;
+    } else if !stream_colour(&handle, evt_tx, commands, ir_follows, second_image, passes.exposure) {
         return;
     } else if second_image {
         let _ = evt_tx.send_blocking(ScanEvent::ColorFrameDone);
@@ -519,6 +527,10 @@ fn do_scan(
     }
 
     if separate_ir {
+        // Several passes have put it back themselves.
+        if let Some(name) = exposure.as_deref().filter(|_| passes.exposure > 1.0) {
+            let _ = set_exposure(&handle, name, 1.0);
+        }
         let mut infrared = plan;
         if let Some(source) = caps.ir_source_value {
             infrared.options = vec![("source".into(), OptionSetting::String(source))];
@@ -549,9 +561,14 @@ fn finish_infrared(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, resul
     }
 }
 
+fn set_exposure(handle: &dyn ScannerHandle, option: &str, exposure: f32) -> Result<(), String> {
+    handle.set_option_by_name(option, &nv_sane::OptionValue::Fixed(exposure as f64)).map(|_| ()).map_err(|e| format!("{option}: {e}"))
+}
+
 /// Stream one acquisition, including any additional frames from the same start sequence.
 /// `keep_open`: another image follows, which a cancel would discard.
-fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, commands: &Commands, ir_follows: bool, keep_open: bool) -> bool {
+/// `exposure`: what the scanner was set to; the colour is passed on in the normal one's units.
+fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, commands: &Commands, ir_follows: bool, keep_open: bool, exposure: f32) -> bool {
     // Scan all frames.
     let mut frame_index = 0u32;
     loop {
@@ -599,8 +616,17 @@ fn stream_colour(handle: &dyn ScannerHandle, evt_tx: &Sender<ScanEvent>, command
         }
 
         // Read the frame.
+        let infrared = frame_index > 0 && ir_follows;
+        let layout = Layout { width: meta.width_px as usize, height: 1, channels: meta.channels() as usize, depth: meta.depth, bytes_per_line: meta.bytes_per_line.max(1) };
+        let mut rescaler = (exposure > 1.0 && !infrared).then(|| passes::Rescaler::new(layout, exposure));
         let mut sink = |offset: usize, data: &[u8]| {
-            let _ = evt_tx.send_blocking(ScanEvent::DataChunk { offset, data: data.to_vec() });
+            let chunk = match &mut rescaler {
+                Some(r) => r.push(data),
+                None => Some((offset, data.to_vec())),
+            };
+            if let Some((offset, data)) = chunk {
+                let _ = evt_tx.send_blocking(ScanEvent::DataChunk { offset, data });
+            }
         };
         let mut progress = |f: f32| {
             let _ = evt_tx.send_blocking(ScanEvent::Progress(f));
@@ -874,13 +900,12 @@ fn collect_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx, want_ir: bool, fract
 /// N samples at the normal exposure, and the same at a long one if asked;
 /// lined up, averaged, merged, and sent on as if it were one scan.
 fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
-    use nv_sane::OptionValue;
     let plan = ctx.passes;
     let total = plan.total_scans();
     let samples = plan.samples as u32;
-    let set_exposure = |e: f32| -> Result<(), String> {
+    let expose = |e: f32| -> Result<(), String> {
         match &ctx.exposure_option {
-            Some(name) => handle.set_option_by_name(name, &OptionValue::Fixed(e as f64)).map(|_| ()).map_err(|e| format!("{name}: {e}")),
+            Some(name) => set_exposure(handle, name, e),
             None => Ok(()),
         }
     };
@@ -892,14 +917,14 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
 
     for index in 0..total {
         let is_long = index >= samples;
-        let exposure = if is_long { plan.long_exposure.unwrap_or(1.0) } else { 1.0 };
+        let exposure = if is_long { plan.long_exposure.unwrap_or(plan.exposure) } else { plan.exposure };
         if (index == 0 || index == samples)
-            && let Err(e) = set_exposure(exposure)
+            && let Err(e) = expose(exposure)
         {
             let _ = ctx.evt_tx.send_blocking(ScanEvent::Error(format!("exposure: {e}")));
             return false;
         }
-        let _ = ctx.evt_tx.send_blocking(ScanEvent::PassStarted { index, total, exposure });
+        let _ = ctx.evt_tx.send_blocking(ScanEvent::PassStarted { index, total, exposure, long: is_long });
         // The infrared as a second image is one more scan, after the first pass.
         let extra = u32::from(ctx.second_image);
         let before = if index == 0 { 0 } else { index + extra };
@@ -952,7 +977,10 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
         }
     }
     if let (Some(long), Some(e)) = (&long, plan.long_exposure) {
-        flat = passes::merge_exposures(&flat, &long.mean(), layout.channels, e, layout.max_value());
+        flat = passes::merge_exposures(&flat, &long.mean(), layout.channels, e / plan.exposure, layout.max_value());
+    }
+    if plan.exposure > 1.0 {
+        passes::to_normal_units(&mut flat, layout.channels, plan.exposure, layout.max_value());
     }
     let bytes = layout.from_flat(&flat);
 
@@ -980,7 +1008,7 @@ fn do_multi_pass(handle: &dyn ScannerHandle, ctx: &MultiCtx) -> bool {
     }
     // Leave the scanner as it was found.
     if ctx.exposure_option.is_some() {
-        let _ = set_exposure(1.0);
+        let _ = expose(1.0);
     }
     let _ = ctx.evt_tx.send_blocking(ScanEvent::Progress(1.0));
     true
@@ -1453,6 +1481,21 @@ mod second_image_tests {
         assert_eq!(planes(&events).0.len(), W * H * 6);
         assert!(matches!(&events[events.len() - 2..], [ScanEvent::InfraredUnavailable(_), ScanEvent::ScanDone]));
         assert_eq!(scanner.log.borrow().last().unwrap(), "cancel");
+    }
+
+    #[test]
+    fn a_brighter_scan_is_passed_on_in_normal_units_and_the_infrared_as_it_is() {
+        for long_exposure in [None, Some(4.0)] {
+            let scanner = Flatbed::default();
+            let events = scan(&scanner, true, PassPlan { exposure: 2.0, long_exposure, ..PassPlan::SINGLE });
+            let (colour, ir) = planes(&events);
+            assert_eq!(ir, vec![1; W * H * 2]);
+            assert_eq!(colour.len(), W * H * 6);
+            if long_exposure.is_none() {
+                assert_eq!(colour, vec![1; W * H * 6]);
+            }
+            assert!(matches!(events.last(), Some(ScanEvent::ScanDone)));
+        }
     }
 
     #[test]

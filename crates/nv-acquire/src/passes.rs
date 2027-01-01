@@ -11,16 +11,71 @@
 pub struct PassPlan {
     /// Identical passes to average at each exposure, 1 to [`MAX_SAMPLES`].
     pub samples: u8,
-    /// A second, longer exposure (a factor of the normal one) to merge in.
+    /// The exposure of the scan, as a factor of the scanner's normal one. The picture is
+    /// brought back to the normal exposure's units, so only its noise depends on this.
+    pub exposure: f32,
+    /// A second, longer exposure (also a factor of the normal one) to merge in.
     pub long_exposure: Option<f32>,
     /// The farthest a pass may be out of line with the first, in pixels.
     pub max_offset: u32,
 }
 
 pub const MAX_SAMPLES: u8 = 8;
+pub const MAX_EXPOSURE: f32 = 4.0;
+
+/// A pixel with every channel above this share of full scale is clipped. The correction
+/// of each sensor pixel spreads clipped values over the last few percent.
+const CLIPPED: f32 = 0.97;
+
+/// Bring samples scanned at `exposure` back to the normal exposure's units. What is clipped
+/// in every channel is the bare lamp beside the film, which is full scale there too.
+pub fn to_normal_units(flat: &mut [u32], channels: usize, exposure: f32, max: u32) {
+    let clipped = (CLIPPED * max as f32) as u32;
+    for pixel in flat.chunks_mut(channels.max(1)) {
+        if pixel.iter().all(|v| *v >= clipped) {
+            pixel.fill(max);
+        } else {
+            pixel.iter_mut().for_each(|v| *v = (*v as f32 / exposure).round() as u32);
+        }
+    }
+}
+
+/// [`to_normal_units`] for a scan that is passed on while it is read.
+pub struct Rescaler {
+    line: Layout,
+    exposure: f32,
+    held: Vec<u8>,
+    written: usize,
+}
+
+impl Rescaler {
+    /// `layout`: of the scan; its height does not matter.
+    pub fn new(layout: Layout, exposure: f32) -> Self {
+        Self { line: Layout { height: 1, ..layout }, exposure, held: Vec::new(), written: 0 }
+    }
+
+    /// Add what was read. Returns the lines completed by it and their offset in the scan.
+    pub fn push(&mut self, data: &[u8]) -> Option<(usize, Vec<u8>)> {
+        self.held.extend_from_slice(data);
+        let whole = self.held.len() - self.held.len() % self.line.bytes_per_line;
+        if whole == 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(whole);
+        for line in self.held[..whole].chunks_exact(self.line.bytes_per_line) {
+            let mut flat = self.line.to_flat(line);
+            to_normal_units(&mut flat, self.line.channels, self.exposure, self.line.max_value());
+            out.extend(self.line.from_flat(&flat));
+        }
+        self.held.drain(..whole);
+        let offset = self.written;
+        self.written += whole;
+        Some((offset, out))
+    }
+}
 
 impl PassPlan {
-    pub const SINGLE: PassPlan = PassPlan { samples: 1, long_exposure: None, max_offset: 20 };
+    pub const SINGLE: PassPlan = PassPlan { samples: 1, exposure: 1.0, long_exposure: None, max_offset: 20 };
 
     pub fn is_single(&self) -> bool {
         self.samples <= 1 && self.long_exposure.is_none()
@@ -33,7 +88,10 @@ impl PassPlan {
 
     /// The same plan with the numbers brought into range.
     pub fn normalised(&self) -> PassPlan {
-        PassPlan { samples: self.samples.clamp(1, MAX_SAMPLES), long_exposure: self.long_exposure.map(|e| e.clamp(1.2, 4.0)), max_offset: self.max_offset.clamp(0, 64) }
+        let exposure = self.exposure.clamp(1.0, MAX_EXPOSURE);
+        // A long exposure close to the scan's own adds a pass and next to nothing else.
+        let long_exposure = self.long_exposure.map(|e| e.max(exposure * 1.2).min(MAX_EXPOSURE)).filter(|e| *e >= exposure * 1.19);
+        PassPlan { samples: self.samples.clamp(1, MAX_SAMPLES), exposure, long_exposure, max_offset: self.max_offset.clamp(0, 64) }
     }
 }
 
@@ -371,6 +429,35 @@ pub fn merge_exposures(short: &[u32], long: &[u32], channels: usize, e_nominal: 
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_plan_keeps_the_long_exposure_longer_than_the_scan() {
+        let plan = |exposure, long| PassPlan { exposure, long_exposure: Some(long), ..PassPlan::SINGLE }.normalised();
+        assert_eq!(plan(1.0, 2.5).long_exposure, Some(2.5));
+        assert_eq!(plan(2.3, 4.0).long_exposure, Some(4.0));
+        assert_eq!(plan(2.5, 2.0).long_exposure, Some(3.0));
+        assert_eq!(plan(3.8, 4.0).long_exposure, None);
+        assert_eq!((plan(0.2, 9.0).exposure, plan(0.2, 9.0).long_exposure), (1.0, Some(4.0)));
+    }
+
+    #[test]
+    fn a_brighter_scan_comes_back_in_normal_units_however_it_is_cut() {
+        let l = layout(3, 4, 3, 16, 2);
+        // Film, film with one channel at the top, and the bare lamp.
+        let flat: Vec<u32> = [23000, 11500, 2300, 65535, 23000, 2300, 65535, 64200, 65000].repeat(4);
+        let bytes = l.from_flat(&flat);
+        for cut in [1, 7, 20, 33, 1000] {
+            let mut scaler = Rescaler::new(l, 2.3);
+            let mut out = Vec::new();
+            for chunk in bytes.chunks(cut) {
+                if let Some((offset, data)) = scaler.push(chunk) {
+                    assert_eq!(offset, out.len());
+                    out.extend(data);
+                }
+            }
+            assert_eq!(l.to_flat(&out), [10000, 5000, 1000, 28493, 10000, 1000, 65535, 65535, 65535].repeat(4));
+        }
+    }
+
     fn layout(w: usize, h: usize, ch: usize, depth: u8, pad: usize) -> Layout {
         Layout { width: w, height: h, channels: ch, depth, bytes_per_line: w * ch * (depth / 8) as usize + pad }
     }
@@ -421,11 +508,11 @@ mod tests {
     #[test]
     fn plans_count_their_scans_and_are_brought_into_range() {
         assert!(PassPlan::SINGLE.is_single());
-        assert_eq!(PassPlan { samples: 3, long_exposure: Some(2.0), max_offset: 20 }.total_scans(), 6);
-        assert_eq!(PassPlan { samples: 4, long_exposure: None, max_offset: 20 }.total_scans(), 4);
-        let n = PassPlan { samples: 99, long_exposure: Some(9.0), max_offset: 500 }.normalised();
+        assert_eq!(PassPlan { samples: 3, exposure: 1.0, long_exposure: Some(2.0), max_offset: 20 }.total_scans(), 6);
+        assert_eq!(PassPlan { samples: 4, exposure: 1.0, long_exposure: None, max_offset: 20 }.total_scans(), 4);
+        let n = PassPlan { samples: 99, exposure: 1.0, long_exposure: Some(9.0), max_offset: 500 }.normalised();
         assert_eq!((n.samples, n.long_exposure, n.max_offset), (MAX_SAMPLES, Some(4.0), 64));
-        assert_eq!(PassPlan { samples: 0, long_exposure: Some(1.0), max_offset: 0 }.normalised().long_exposure, Some(1.2));
+        assert_eq!(PassPlan { samples: 0, exposure: 1.0, long_exposure: Some(1.0), max_offset: 0 }.normalised().long_exposure, Some(1.2));
     }
 
     #[test]

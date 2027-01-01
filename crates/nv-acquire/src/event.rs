@@ -103,6 +103,8 @@ pub enum ScanEvent {
         total: u32,
         /// The exposure factor of this pass.
         exposure: f32,
+        /// It is one of the longer exposures to be merged in.
+        long: bool,
     },
 
     /// The infrared of a multi-pass acquisition is being scanned, as an image of its own.

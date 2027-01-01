@@ -143,6 +143,8 @@ impl Window {
             settings.with_ir = Some(if automatic { self.imp().with_ir.get() } else { prefs.scan_ir });
             settings.samples = Some(if automatic { self.imp().samples.get() } else { prefs.samples });
             settings.long_exposure = if automatic { self.imp().long_exposure.get() } else { prefs.long_exposure };
+            // By hand it suits one film, so another roll starts with the automatic one.
+            settings.exposure = self.imp().exposure.get().filter(|_| automatic);
             if let Some(profile) = prefs.scanner_profile.as_deref().and_then(|n| nv_calibrate::load_profile(n).ok()) {
                 settings.process.input = Some(profile);
             }

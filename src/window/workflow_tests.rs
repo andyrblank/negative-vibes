@@ -363,11 +363,11 @@ fn check_infrared_guard(win: &Window) {
     // Several passes: the label tells which scan is running, the infrared too.
     win.start_final_scan_of(1, None);
     let label = || imp.progress_label.borrow().as_ref().unwrap().text();
-    win.handle_scan_event(ScanEvent::PassStarted { index: 0, total: 2, exposure: 1.0 });
+    win.handle_scan_event(ScanEvent::PassStarted { index: 0, total: 2, exposure: 1.0, long: false });
     let first = label();
     win.handle_scan_event(ScanEvent::InfraredPassStarted);
     assert!(label().contains(tr("IR scan running")) && !first.contains(tr("IR scan running")));
-    win.handle_scan_event(ScanEvent::PassStarted { index: 1, total: 2, exposure: 1.0 });
+    win.handle_scan_event(ScanEvent::PassStarted { index: 1, total: 2, exposure: 1.0, long: false });
     assert!(!label().contains(tr("IR scan running")));
     win.handle_scan_event(ScanEvent::Cancelled);
 
@@ -1080,4 +1080,28 @@ fn check_remembered_settings(win: &Window) {
     }
     samples.set_value(was_samples);
     res.set_selected(2);
+    check_exposure_rows(win);
+}
+
+/// Automatic until it is set by hand, which the roll keeps, and never on a scanner without the setting.
+fn check_exposure_rows(win: &Window) {
+    let imp = win.imp();
+    let (auto, value) = imp.exposure_rows.borrow().clone().unwrap();
+    let was = imp.device_exposure.replace(false);
+    win.update_scan_size();
+    assert!(!auto.is_visible() && !value.is_visible() && win.scan_passes().exposure == 1.0);
+    imp.device_exposure.set(true);
+    win.update_scan_size();
+    assert!(auto.is_visible() && auto.is_active() && !value.is_visible());
+    auto.set_active(false);
+    assert!(value.is_visible());
+    value.set_value(2.5);
+    assert_eq!(win.scan_passes().exposure, 2.5);
+    if let Some(roll) = imp.roll.borrow().as_ref() {
+        assert_eq!(roll.settings.exposure, Some(2.5));
+    }
+    auto.set_active(true);
+    assert!(!value.is_visible() && imp.roll.borrow().as_ref().is_none_or(|r| r.settings.exposure.is_none()));
+    imp.device_exposure.set(was);
+    win.update_scan_size();
 }

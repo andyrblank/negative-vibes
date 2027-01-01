@@ -401,6 +401,51 @@ pub fn estimate_film_base_in(proxy: &Proxy, region: Option<[f32; 4]>) -> [f32; 3
     film_base_where(&frame, |i| film[i])
 }
 
+/// How bright the clear film in and around `region` is, in the channel that passes most
+/// light. Nothing of the film is brighter, so this says how much more light a scan can take.
+///
+/// `proxy` is a preview, `region` a frame's rectangle on it in fractions. A little more than
+/// the frame is measured, because the clear film lies between the frames. Bare light beside
+/// the film and in its perforations does not count. `None` if there is hardly any film.
+pub fn clear_film_level(proxy: &Proxy, region: [f32; 4]) -> Option<f32> {
+    let (w, h) = (proxy.width, proxy.height);
+    let [x0, y0, x1, y1] = region;
+    let margin = 0.08 * ((x1 - x0) * w as f32).max((y1 - y0) * h as f32);
+    let at = |f: f32, by: f32, n: usize| (f * n as f32 + by).round().clamp(0.0, n as f32) as usize;
+    let (x0, x1, y0, y1) = (at(x0, -margin, w), at(x1, margin, w), at(y0, -margin, h), at(y1, margin, h));
+    if x1 < x0 + 8 || y1 < y0 + 8 {
+        return None;
+    }
+    let pixel = |x: usize, y: usize| &proxy.pixels[(y * w + x) * 3..][..3];
+    // Bare light also shines a little way into what is next to it.
+    const REACH: usize = 3;
+    let mut film = vec![true; w * h];
+    for y in y0.saturating_sub(REACH)..(y1 + REACH).min(h) {
+        for x in x0.saturating_sub(REACH)..(x1 + REACH).min(w) {
+            if pixel(x, y).iter().all(|v| *v >= BARE_LIGHT) {
+                for row in y.saturating_sub(REACH)..(y + REACH + 1).min(h) {
+                    film[row * w + x.saturating_sub(REACH)..row * w + (x + REACH + 1).min(w)].fill(false);
+                }
+            }
+        }
+    }
+    let mut levels: Vec<f32> =
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|(x, y)| film[y * w + x]).map(|(x, y)| pixel(x, y).iter().copied().fold(0.0, f32::max)).collect();
+    if levels.len() < (x1 - x0) * (y1 - y0) / 10 {
+        return None;
+    }
+    // Dust and scratches let some light past the film.
+    let i = (levels.len() - 1) * 995 / 1000;
+    let level = *levels.select_nth_unstable_by(i, f32::total_cmp).1;
+    (level > 0.02).then_some(level)
+}
+
+/// The exposure (a factor of the normal one, in steps of 0.1) that makes film whose clear
+/// parts are at `level` as bright as it can be without cutting anything off.
+pub fn safe_exposure(level: f32, max: f32) -> f32 {
+    ((9.0 / level.max(0.01)).floor() / 10.0).clamp(1.0, max)
+}
+
 fn film_base_where(proxy: &Proxy, film: impl Fn(usize) -> bool) -> [f32; 3] {
     let (w, h) = (proxy.width, proxy.height);
     if w == 0 || h == 0 {
@@ -729,5 +774,50 @@ mod film_base_tests {
         for c in 0..3 {
             assert!((base[c] - 0.50).abs() < 1e-3, "channel {c}: base moved to {}", base[c]);
         }
+    }
+}
+
+#[cfg(test)]
+mod exposure_tests {
+    use super::*;
+
+    /// Two frames one above the other, clear film between and around them, a holder on the
+    /// left, perforations, and the bare lamp on the right.
+    fn preview(base: f32) -> Proxy {
+        let (w, h) = (100, 200);
+        let mut px = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let v = match (x, y) {
+                    (0..10, _) => 0.001,
+                    (80.., _) => 1.0,
+                    (12..14, _) if y % 12 < 4 => 1.0,
+                    (20..70, 10..95) | (20..70, 105..190) => base * 0.3,
+                    _ => base,
+                };
+                px.extend([v, v * if v == 1.0 { 1.0 } else { 0.85 }, v * if v == 1.0 { 1.0 } else { 0.5 }]);
+            }
+        }
+        Proxy::new(w, h, 1, px)
+    }
+
+    #[test]
+    fn the_exposure_follows_the_clear_film_and_not_the_lamp() {
+        for (base, want) in [(0.39, 2.3), (0.335, 2.6), (0.95, 1.0), (0.1, 4.0)] {
+            let p = preview(base);
+            // Drawn tight to the picture, as loosely as the strip, and on the other frame.
+            for region in [[0.2, 0.05, 0.7, 0.475], [0.1, 0.0, 0.8, 0.5], [0.2, 0.525, 0.7, 0.95]] {
+                let level = clear_film_level(&p, region).unwrap();
+                assert!((level - base).abs() < 1e-4, "{level} for {base} in {region:?}");
+                assert!((safe_exposure(level, 4.0) - want).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn no_film_gives_no_exposure() {
+        let p = preview(0.39);
+        assert_eq!(clear_film_level(&p, [0.9, 0.1, 1.0, 0.2]), None);
+        assert_eq!(clear_film_level(&p, [0.5, 0.5, 0.5, 0.5]), None);
     }
 }

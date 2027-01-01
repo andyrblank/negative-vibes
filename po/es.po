@@ -164,6 +164,9 @@ msgstr "Niveles automáticos"
 msgid "Auto-estimated from rebate borders"
 msgstr "Se calcula a partir de los bordes sin exponer"
 
+msgid "Automatic Exposure"
+msgstr "Exposición automática"
+
 msgid "Automatic film base restored"
 msgstr "Base de película automática restaurada"
 
@@ -853,6 +856,9 @@ msgstr "Perfil creado con una carta IT8 para diapositivas. Los carretes nuevos u
 
 msgid "From the open scan of film base and a step wedge"
 msgstr "Con el escaneo abierto de la base de película y la cuña de grises"
+
+msgid "Measured on the preview of a colour negative; otherwise normal"
+msgstr "Se mide en la vista previa de un negativo en color; si no, la normal"
 
 msgid "Show what is on screen at full quality when zoomed in"
 msgstr "Ver a máxima calidad lo que hay en pantalla al ampliar"
@@ -2132,6 +2138,9 @@ msgstr "La escritura se interrumpió de forma inesperada."
 msgid "There is no batch {} in that file. Check the code printed on the slide."
 msgstr "El archivo no contiene el lote {}. Comprueba el código impreso en la diapositiva."
 
+msgid "This film takes {m:.1} times the normal exposure"
+msgstr "Esta película admite {m:.1} veces la exposición normal"
+
 msgid "This Frame"
 msgstr "Este fotograma"
 
@@ -2170,6 +2179,9 @@ msgstr "Tono"
 
 msgid "Tone curve"
 msgstr "Curva tonal"
+
+msgid "Too much for this film: its clearest parts are cut off"
+msgstr "Demasiado para esta película: se recortan sus partes más claras"
 
 msgid "Towards the neighbouring colours"
 msgstr "Hacia los colores adyacentes"

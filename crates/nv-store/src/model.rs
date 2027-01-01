@@ -106,6 +106,10 @@ pub struct RollSettings {
     pub samples: Option<u8>,
     #[serde(default)]
     pub long_exposure: Option<f32>,
+    /// The exposure of the scans, as a factor of the scanner's normal one.
+    /// Absent: chosen for each frame from its preview.
+    #[serde(default)]
+    pub exposure: Option<f32>,
     pub image_type: Option<ImageType>,
     /// Processing defaults for every frame of the roll (conversion, tone,
     /// and what roll analysis fixed).

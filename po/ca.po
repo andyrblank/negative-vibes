@@ -164,6 +164,9 @@ msgstr "Nivells automàtics"
 msgid "Auto-estimated from rebate borders"
 msgstr "Es calcula a partir de les vores sense exposar"
 
+msgid "Automatic Exposure"
+msgstr "Exposició automàtica"
+
 msgid "Automatic film base restored"
 msgstr "S’ha restaurat la base de pel·lícula automàtica"
 
@@ -853,6 +856,9 @@ msgstr "Perfil creat amb una carta IT8 per a diapositives. Els rodets nous faran
 
 msgid "From the open scan of film base and a step wedge"
 msgstr "Amb l’escaneig obert de la base de la pel·lícula i la falca de grisos"
+
+msgid "Measured on the preview of a colour negative; otherwise normal"
+msgstr "Es mesura a la previsualització d’un negatiu en color; si no, la normal"
 
 msgid "Show what is on screen at full quality when zoomed in"
 msgstr "Mostra a màxima qualitat el que hi ha en pantalla en ampliar"
@@ -2132,6 +2138,9 @@ msgstr "L’escriptura s’ha interromput de manera inesperada."
 msgid "There is no batch {} in that file. Check the code printed on the slide."
 msgstr "El fitxer no conté el lot {}. Comprova el codi imprès a la diapositiva."
 
+msgid "This film takes {m:.1} times the normal exposure"
+msgstr "Aquesta pel·lícula admet {m:.1} vegades l’exposició normal"
+
 msgid "This Frame"
 msgstr "Aquest fotograma"
 
@@ -2170,6 +2179,9 @@ msgstr "To"
 
 msgid "Tone curve"
 msgstr "Corba tonal"
+
+msgid "Too much for this film: its clearest parts are cut off"
+msgstr "Massa per a aquesta pel·lícula: se’n retallen les parts més clares"
 
 msgid "Towards the neighbouring colours"
 msgstr "Cap als colors adjacents"

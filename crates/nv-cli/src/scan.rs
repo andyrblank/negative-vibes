@@ -29,6 +29,12 @@ pub struct ScanArgs {
     #[arg(long, default_value_t = 1)]
     samples: u8,
 
+    /// Exposure of the scan (a factor, 1 to 4), for scanners that have the setting. The
+    /// picture keeps the normal brightness and has less noise; too much light cuts off
+    /// the clearest film.
+    #[arg(long, default_value_t = 1.0)]
+    exposure: f32,
+
     /// Add a longer exposure (a factor, 1.2 to 4) and merge it in.
     #[arg(long)]
     long_exposure: Option<f32>,
@@ -94,9 +100,14 @@ pub fn run(args: ScanArgs) -> anyhow::Result<()> {
     };
     println!("Scanning on {device_name} @ {} dpi (ir={})…", args.dpi, with_ir);
 
-    let passes = nv_acquire::passes::PassPlan { samples: args.samples, long_exposure: args.long_exposure, max_offset: 20 }.normalised();
+    let passes = nv_acquire::passes::PassPlan { samples: args.samples, exposure: args.exposure, long_exposure: args.long_exposure, max_offset: 20 }.normalised();
     if !passes.is_single() {
-        println!("{} passes: {} sample(s){}", passes.total_scans(), passes.samples, passes.long_exposure.map_or(String::new(), |e| format!(" at each of exposure 1 and {e}")));
+        println!(
+            "{} passes: {} sample(s){}",
+            passes.total_scans(),
+            passes.samples,
+            passes.long_exposure.map_or(String::new(), |e| format!(" at each of exposure {} and {e}", passes.exposure))
+        );
     }
     worker.start_scan_with(device_name, args.dpi, with_ir, args.area, passes);
 

@@ -235,6 +235,11 @@ pub(crate) mod imp {
         pub samples: Cell<u8>,
         pub long_exposure: Cell<Option<f32>>,
         pub device_exposure: Cell<bool>,
+        /// The exposure chosen by hand when there is no roll to keep it, and its rows.
+        pub exposure: Cell<Option<f32>>,
+        pub exposure_rows: RefCell<Option<(adw::SwitchRow, adw::SpinRow)>>,
+        /// The preview last measured for its clear film, by file.
+        pub measured_preview: RefCell<Option<(std::path::PathBuf, std::time::SystemTime, std::rc::Rc<nv_process::Proxy>)>>,
         pub passes_rows: RefCell<Option<(adw::SpinRow, adw::SwitchRow, adw::SpinRow)>>,
         /// Resolution of the preview or final scan in flight, for the roll metadata.
         pub acquisition_dpi: Cell<u32>,
@@ -2833,15 +2838,12 @@ impl Window {
                 self.show_error(tr("The colour scan was captured without infrared"), &reason);
             }
 
-            ScanEvent::PassStarted { index, total, exposure } => {
+            ScanEvent::PassStarted { index, total, long, .. } => {
                 if let Some(pb) = self.imp().progress_bar.borrow().as_ref() {
                     pb.set_visible(true);
                 }
-                *self.imp().pass_text.borrow_mut() = if exposure > 1.0 {
-                    tr_format!("pass {} of {total}, long exposure", index + 1, total = total)
-                } else {
-                    tr_format!("pass {} of {total}", index + 1, total = total)
-                };
+                *self.imp().pass_text.borrow_mut() =
+                    if long { tr_format!("pass {} of {total}, long exposure", index + 1, total = total) } else { tr_format!("pass {} of {total}", index + 1, total = total) };
                 self.set_scan_phase(tr("Final scan"));
             }
 
