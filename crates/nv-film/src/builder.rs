@@ -162,6 +162,12 @@ pub fn build(info: &Info, m: &Measurement) -> Result<(FilmProfile, Report), Buil
         gamma[c] = (1.0 / k).clamp(0.5, 2.0) as f32;
         fit_q[slot] = r as f32;
     }
+    // The same as a straight line, D_c = offset + slope · D_g, for the photo print.
+    let greens: Vec<f64> = usable.iter().map(|d| d[1]).collect();
+    let neutral = [0usize, 2].map(|c| {
+        let (slope, offset, _) = fit(&greens, &usable.iter().map(|d| d[c]).collect::<Vec<_>>());
+        [offset as f32, slope.clamp(0.4, 2.5) as f32]
+    });
     let dmax = |c: usize| usable.iter().map(|d| d[c]).fold(0.0, f64::max) as f32;
     // Toe and shoulder from the whole wedge, so they include the clear end.
     let greens: Vec<f64> = dens.iter().map(|d| d[1]).collect();
@@ -178,6 +184,7 @@ pub fn build(info: &Info, m: &Measurement) -> Result<(FilmProfile, Report), Buil
         gamma,
         density_max: [dmax(0), dmax(1), dmax(2)],
         crosstalk: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        neutral: Some(neutral),
         curve_toe: toe,
         curve_shoulder: shoulder,
         source: "user".into(),

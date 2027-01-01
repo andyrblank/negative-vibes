@@ -29,8 +29,36 @@ impl ImageType {
     }
 }
 
+/// How the film's density becomes a picture (DESIGN.md §7.4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rendering {
+    /// Density stretched to fill the range, with the colour axis guessed from
+    /// the picture. What every roll made before there was a choice uses.
+    #[default]
+    Classic,
+    /// Colour negatives only: the film's own neutral line, then the contrast
+    /// of photographic paper.
+    Print,
+}
+
+/// What the photo print measures on a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PrintFit {
+    /// The density that prints as mid-grey.
+    pub mid: f32,
+    /// How far the picture's median red and blue lie off the film's neutral line.
+    pub cast: [f32; 2],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversionParams {
+    #[serde(default)]
+    pub rendering: Rendering,
+    /// The print's brightness and balance, fixed by roll analysis. `None`
+    /// measures them on the picture.
+    #[serde(default)]
+    pub print: Option<PrintFit>,
     /// Override film base [R,G,B] in [0,1]. `None` → auto-estimate from borders.
     pub film_base: Option<[f32; 3]>,
     /// Exposure offset in stops (applied as `2^stops` multiplier on density scale).
@@ -39,7 +67,8 @@ pub struct ConversionParams {
     pub tolerance: f32,
     /// Apply dye-gamma alignment (CCR) from film profile.
     pub auto_ccr: bool,
-    /// Colour cast removal in [0, 1]: how far red and blue are lined up with
+    /// Colour cast removal in [0, 1]. The photo print takes out this share of
+    /// the picture's own cast. Classic: how far red and blue are lined up with
     /// green along the picture's own neutral axis (DESIGN.md §7.4 step 5).
     pub cast_removal: f32,
     /// Per-channel `D_max` fixed by roll analysis. `None` measures it on the
@@ -108,6 +137,11 @@ pub struct ProcessParams {
 }
 
 impl ProcessParams {
+    /// Converted as a photo print: only colour negatives are.
+    pub(crate) fn is_print(&self) -> bool {
+        self.conversion.rendering == Rendering::Print && self.image_type == ImageType::ColourNegative
+    }
+
     pub(crate) fn uses_infrared(&self) -> bool {
         self.image_type.supports_infrared() && self.dust.method == crate::DustMethod::Infrared
     }

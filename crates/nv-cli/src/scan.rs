@@ -132,6 +132,7 @@ pub fn run(args: ScanArgs) -> anyhow::Result<()> {
             vibrance: None,
             // Auto levels, as the window applies them, and nothing overriding
             // them: this preview is meant to look like the opened frame.
+            classic: false,
             no_auto_tone: false,
             no_auto_crop: false,
             black_point: None,

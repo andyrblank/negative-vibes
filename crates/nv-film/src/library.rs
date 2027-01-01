@@ -51,6 +51,9 @@ pub fn validate(p: &FilmProfile) -> Result<()> {
     if p.gamma.iter().any(|v| !(0.3..=3.0).contains(v)) {
         return bad("the gamma must be between 0.3 and 3");
     }
+    if p.neutral.iter().flatten().any(|[offset, slope]| !(-1.0..=1.0).contains(offset) || !(0.3..=3.0).contains(slope)) {
+        return bad("the neutral line must have offsets between -1 and 1 and slopes between 0.3 and 3");
+    }
     if p.density_max.iter().any(|v| !(0.0..=6.0).contains(v)) {
         return bad("the maximum density must be between 0 and 6");
     }

@@ -65,6 +65,7 @@ pub fn freeze(proxy: &Proxy, params: &ProcessParams) -> ProcessParams {
             let m = conversion::freeze_negative(&proxy.pixels, proxy.width, proxy.height, &p);
             p.conversion.d_max.get_or_insert(m.d_max);
             p.conversion.cast_fit.get_or_insert(m.cast_fit);
+            p.conversion.print.get_or_insert(m.print);
         }
     }
     p

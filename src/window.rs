@@ -53,6 +53,7 @@ pub(crate) mod imp {
         pub white_pt_row: RefCell<Option<adw::SpinRow>>,
         pub midtone_row: RefCell<Option<adw::SpinRow>>,
         pub contrast_row: RefCell<Option<adw::SpinRow>>,
+        pub rendering_row: RefCell<Option<adw::ComboRow>>,
         pub cast_row: RefCell<Option<adw::SpinRow>>,
         pub dust_mode_row: RefCell<Option<adw::ComboRow>>,
         pub dust_detection_row: RefCell<Option<adw::SpinRow>>,
@@ -953,7 +954,7 @@ impl Window {
 
         // Initialise default processing params (generic colour negative).
         let profiles = builtin_profiles();
-        let default_params = nv_process::default_params_for(&profiles[0]);
+        let default_params = settings::fresh_params();
         let _ = &profiles;
         *self.imp().history.borrow_mut() = history::History::new(default_params.clone(), history::Scope::Frame);
         *self.imp().proc_params.borrow_mut() = Some(default_params);
@@ -1171,10 +1172,16 @@ impl Window {
         base_group.add(&auto_base);
 
         let colour_group = adw::PreferencesGroup::builder().title(tr("Colour")).build();
+        let rendering_row = adw::ComboRow::builder()
+            .title(tr("Rendering"))
+            .subtitle(tr("Photo Print keeps the film's own colours. Classic is for rolls already edited that way."))
+            .model(&gtk::StringList::new(&[tr("Photo Print"), tr("Classic")]))
+            .build();
+        colour_group.add(&rendering_row);
         let cast_adj = gtk::Adjustment::new(1.0, 0.0, 1.0, 0.05, 0.25, 0.0);
         let cast_row = adw::SpinRow::builder()
             .title(tr("Cast Removal"))
-            .subtitle(tr("Line red and blue up with green along the picture's neutral axis"))
+            .subtitle(tr("Higher removes more of a tint, and some of the picture's own colour"))
             .adjustment(&cast_adj)
             .digits(2)
             .build();
@@ -1653,6 +1660,7 @@ impl Window {
         *self.imp().midtone_row.borrow_mut() = Some(midtone_row.clone());
         *self.imp().contrast_row.borrow_mut() = Some(contrast_row.clone());
         *self.imp().cast_row.borrow_mut() = Some(cast_row.clone());
+        *self.imp().rendering_row.borrow_mut() = Some(rendering_row.clone());
         *self.imp().balance_rows.borrow_mut() = balance_rows.clone();
 
         // ── Connect inspector signals ─────────────────────────────────────
@@ -1718,6 +1726,12 @@ impl Window {
         contrast_row.connect_value_notify(move |_| {
             if let Some(win) = win_weak.upgrade() {
                 win.on_params_changed();
+            }
+        });
+        let win_weak = self.downgrade();
+        rendering_row.connect_selected_notify(move |row| {
+            if let Some(win) = win_weak.upgrade() {
+                win.set_rendering(if row.selected() == 1 { nv_process::Rendering::Classic } else { nv_process::Rendering::Print });
             }
         });
         let win_weak = self.downgrade();
@@ -1973,6 +1987,9 @@ impl Window {
         if let Some(r) = self.imp().contrast_row.borrow().as_ref() {
             r.set_value(params.tone.contrast as f64);
         }
+        if let Some(r) = self.imp().rendering_row.borrow().as_ref() {
+            r.set_selected(u32::from(params.conversion.rendering == nv_process::Rendering::Classic));
+        }
         if let Some(r) = self.imp().cast_row.borrow().as_ref() {
             r.set_value(params.conversion.cast_removal as f64);
         }
@@ -2062,6 +2079,30 @@ impl Window {
         self.update_dust_availability();
         self.update_scan_size();
         self.refresh_canvas();
+    }
+
+    /// Change how colour negatives are converted, with the cast removal and
+    /// vibrance that go with it.
+    fn set_rendering(&self, rendering: nv_process::Rendering) {
+        if self.imp().updating_ui.get() {
+            return;
+        }
+        let Some(mut params) = self.imp().proc_params.borrow().clone() else { return };
+        if params.conversion.rendering != rendering {
+            let look = nv_process::Settings::for_rendering(rendering);
+            look.apply_to(&mut params);
+            if self.has_image() {
+                self.commit_params(params);
+                return;
+            }
+            // Nothing on screen yet: it is a choice for the roll's frames to come.
+            self.sync_widgets(&params);
+            self.imp().proc_params.replace(Some(params));
+            if let Some(roll) = self.imp().roll.borrow_mut().as_mut() {
+                roll.settings.process.merge(&look);
+            }
+            self.schedule_autosave();
+        }
     }
 
     /// Auto levels (F§5.1) from the picture on the canvas.

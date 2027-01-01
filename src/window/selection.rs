@@ -216,6 +216,7 @@ impl Window {
             diff.film_base = None;
             diff.d_max = None;
             diff.cast_fit = None;
+            diff.print = None;
             diff.input = None;
             if let Some(f) = self.imp().roll.borrow_mut().as_mut().and_then(|r| r.frame_mut(idx)) {
                 f.overrides.merge(&diff);

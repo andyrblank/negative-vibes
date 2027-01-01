@@ -6,7 +6,7 @@ use crate::i18n::tr;
 use adw::prelude::*;
 use adw::subclass::prelude::ObjectSubclassIsExt;
 use nv_film::builtin_profiles;
-use nv_process::{FrameAnalysis, ProcessParams, Settings, analyse_frame, analysis_fields, default_params_for, roll_analysis};
+use nv_process::{FrameAnalysis, ProcessParams, Rendering, Settings, analyse_frame, analysis_fields, default_params_for, roll_analysis};
 use nv_store::RawReader;
 
 use super::history::{History, Scope};
@@ -16,6 +16,14 @@ use crate::canvas_geom as geom;
 /// The look every roll starts from: generic colour negative, all defaults.
 pub(super) fn base_params() -> ProcessParams {
     default_params_for(&builtin_profiles()[0])
+}
+
+/// What a picture in no roll starts from: the look a new roll gets. Rolls
+/// made before there was a choice of rendering keep [`base_params`].
+pub(super) fn fresh_params() -> ProcessParams {
+    let mut p = base_params();
+    Settings::for_rendering(Rendering::Print).apply_to(&mut p);
+    p
 }
 
 /// The defect type is a choice for software detection only, and its row is
@@ -67,7 +75,7 @@ impl Window {
         let known = idx.filter(|i| imp.roll.borrow().as_ref().is_some_and(|r| r.frame(*i).is_some()));
         let mut params = match known {
             Some(i) => self.effective_params(i),
-            None => imp.proc_params.borrow().clone().unwrap_or_else(base_params),
+            None => imp.proc_params.borrow().clone().unwrap_or_else(fresh_params),
         };
         params.conversion.region = known.and_then(|i| self.frame_region(i));
         // What the scan was sampled at is a property of the scan, not of the
@@ -125,6 +133,9 @@ impl Window {
         let has_ir = imp.proxy.borrow().as_ref().is_some_and(|p| p.ir.is_some());
         let software = imp.dust_method_row.borrow().as_ref().is_some_and(|r| r.selected() == 1);
         let allowed = self.selection_allows_ir();
+        if let Some(row) = imp.rendering_row.borrow().as_ref() {
+            row.set_visible(imp.proc_params.borrow().as_ref().is_none_or(|p| p.image_type == nv_process::ImageType::ColourNegative));
+        }
         let usable = (has_ir && allowed) || software;
         if let Some(method) = imp.dust_method_row.borrow().as_ref() {
             method.set_visible(allowed || software);

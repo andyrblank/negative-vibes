@@ -32,7 +32,7 @@ pub use histogram::Histogram;
 pub use input::InputProfile;
 pub use orient::{DisplayOp, Orientation};
 pub use params::ToneParams;
-pub use params::{ImageType, ProcessParams};
+pub use params::{ImageType, ProcessParams, Rendering};
 pub use proxy::{DEFAULT_PROXY_PIXELS, Proxy, ProxyBuilder};
 pub use settings::{Look, Settings};
 pub use tiles::render_toned_region_straightened;
@@ -332,7 +332,9 @@ pub fn auto_tone_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCac
         AUTO_LEVELS_HIGH,
         params.tone.balance,
     );
-    ToneParams { contrast: params.tone.contrast, ..t }
+    // The print has set its own brightness; moving the median again undoes it.
+    let midtone = if params.is_print() { 1.0 } else { t.midtone };
+    ToneParams { contrast: params.tone.contrast, midtone, ..t }
 }
 
 /// Estimate film base (the unexposed rebate) from a scan buffer.
@@ -594,6 +596,8 @@ pub fn default_params_for(profile: &FilmProfile) -> ProcessParams {
         image_type,
         profile: profile.clone(),
         conversion: ConversionParams {
+            rendering: params::Rendering::Classic,
+            print: None,
             film_base: None,
             exposure: 0.0,
             tolerance: 0.0016,

@@ -67,8 +67,21 @@ fn edit_selection_during_scan_and_switch_rolls() {
     wait_for(|| ticks.get() >= 2);
     imp.scanner_name.replace("Plustek OpticFilm 8200i".into());
     snapshot(&win, "start");
+    // A new roll is printed, and a roll can go back to the rendering older ones have.
+    {
+        use nv_process::Rendering;
+        let row = imp.rendering_row.borrow().clone().unwrap();
+        let now = || (win.effective_params(1).conversion.rendering, win.effective_params(1).conversion.cast_removal, win.effective_params(1).colour.acr);
+        assert!(row.is_visible());
+        assert_eq!((row.selected(), now()), (0, (Rendering::Print, 0.25, 0.0)));
+        row.set_selected(1);
+        assert_eq!(now(), (Rendering::Classic, 1.0, 40.0));
+        row.set_selected(0);
+        assert_eq!(now(), (Rendering::Print, 0.25, 0.0));
+    }
     imp.image_type_row.borrow().as_ref().unwrap().set_selected(1);
     assert_eq!(win.effective_params(1).image_type, nv_process::params::ImageType::BwNegative);
+    assert!(!imp.rendering_row.borrow().as_ref().unwrap().is_visible(), "only colour negatives are printed");
     for idx in 1..=3 {
         win.start_preview();
         assert_eq!(imp.scan_target.get(), Some(idx));

@@ -4,13 +4,14 @@
 //! neighbours then looks brighter or darker, instead of being stretched to
 //! look like them.
 
-use crate::{Proxy, conversion, estimate_film_base_in, params::ProcessParams, settings::Settings};
+use crate::{Proxy, conversion, estimate_film_base_in, params::{PrintFit, ProcessParams}, settings::Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameAnalysis {
     pub film_base: [f32; 3],
     pub d_max: [f32; 3],
     pub cast_fit: [[f32; 2]; 3],
+    pub print: PrintFit,
 }
 
 /// Measure one frame. `proxy` is the whole preview or scan; `region` is the frame's rectangle within it, if the
@@ -25,7 +26,7 @@ pub fn analyse_frame(proxy: &Proxy, region: Option<[f32; 4]>, params: &ProcessPa
     p.conversion.film_base = Some(film_base);
     p.conversion.region = region;
     let m = conversion::measure_negative(&proxy.pixels, proxy.width, proxy.height, &p);
-    Some(FrameAnalysis { film_base, d_max: m.d_max, cast_fit: m.cast_fit })
+    Some(FrameAnalysis { film_base, d_max: m.d_max, cast_fit: m.cast_fit, print: m.print })
 }
 
 fn median(mut v: Vec<f32>) -> f32 {
@@ -52,19 +53,21 @@ pub fn roll_analysis(frames: &[FrameAnalysis]) -> Option<FrameAnalysis> {
             cast_fit[c][k] = median(frames.iter().map(|a| a.cast_fit[c][k]).collect());
         }
     }
-    Some(FrameAnalysis { film_base: m3(&|a| a.film_base), d_max: m3(&|a| a.d_max), cast_fit })
+    let of = |f: &dyn Fn(&FrameAnalysis) -> f32| median(frames.iter().map(f).collect());
+    let print = PrintFit { mid: of(&|a| a.print.mid), cast: [of(&|a| a.print.cast[0]), of(&|a| a.print.cast[1])] };
+    Some(FrameAnalysis { film_base: m3(&|a| a.film_base), d_max: m3(&|a| a.d_max), cast_fit, print })
 }
 
 impl FrameAnalysis {
     /// The roll-wide settings this analysis fixes.
     pub fn settings(&self) -> Settings {
-        Settings { film_base: Some(self.film_base), d_max: Some(self.d_max), cast_fit: Some(self.cast_fit), ..Default::default() }
+        Settings { film_base: Some(self.film_base), d_max: Some(self.d_max), cast_fit: Some(self.cast_fit), print: Some(self.print), ..Default::default() }
     }
 }
 
 /// The settings a roll analysis sets, as a mask for clearing them again.
 pub fn analysis_fields() -> Settings {
-    FrameAnalysis { film_base: [0.0; 3], d_max: [0.0; 3], cast_fit: [[0.0; 2]; 3] }.settings()
+    FrameAnalysis { film_base: [0.0; 3], d_max: [0.0; 3], cast_fit: [[0.0; 2]; 3], print: PrintFit { mid: 0.0, cast: [0.0; 2] } }.settings()
 }
 
 #[cfg(test)]

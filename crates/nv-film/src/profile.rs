@@ -9,6 +9,14 @@ pub enum FilmKind {
     BwReversal,
 }
 
+/// Where grey lies on a colour negative whose stock is not known: red and blue
+/// density as `(offset, slope)` against green.
+///
+/// Measured on seven frames of Kodak GC 400 (2004) scanned on an Epson V500,
+/// against the photo lab's own prints of them. The lab's grey stayed on this
+/// line for the whole roll (offsets within 0.02 in red and 0.05 in blue).
+pub const GENERIC_NEUTRAL: [[f32; 2]; 2] = [[0.062, 0.69], [-0.02, 0.81]];
+
 /// Open film-profile format (§7.4 of DESIGN.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FilmProfile {
@@ -30,6 +38,10 @@ pub struct FilmProfile {
     /// 3×3 dye crosstalk correction matrix (row = output channel, col = input).
     /// Default = identity.
     pub crosstalk: [[f32; 3]; 3],
+    /// Where grey lies on this film: red and blue density as `(offset, slope)`
+    /// against green. Absent: [`GENERIC_NEUTRAL`]. The photo print uses this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neutral: Option<[[f32; 2]; 2]>,
     /// Print-curve toe and shoulder fractions.
     pub curve_toe: f32,
     pub curve_shoulder: f32,
@@ -61,6 +73,7 @@ impl FilmProfile {
             gamma: [1.0, 1.0, 1.0],
             density_max: [2.0, 2.0, 2.0],
             crosstalk: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            neutral: None,
             curve_toe: 0.12,
             curve_shoulder: 0.18,
             source: "builtin".into(),

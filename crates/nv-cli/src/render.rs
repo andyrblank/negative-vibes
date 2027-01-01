@@ -65,6 +65,10 @@ pub struct RenderArgs {
     #[arg(long)]
     pub no_auto_crop: bool,
 
+    /// Convert a colour negative as rolls made before the photo print were.
+    #[arg(long)]
+    pub classic: bool,
+
     /// Skip auto levels and render with the tone controls as given. Auto
     /// levels are what the window applies when a frame is opened, so they are
     /// on here too: without them this command's output is not the picture the
@@ -235,15 +239,22 @@ pub fn run(args: RenderArgs) -> anyhow::Result<()> {
         Some(estimated_base)
     };
 
+    // A new roll starts with the photo print, which colour negatives use.
+    let print = image_type == ImageType::ColourNegative && !args.classic;
+    let rendering = if print { nv_process::Rendering::Print } else { nv_process::Rendering::Classic };
+    let look = nv_process::Settings::for_rendering(rendering);
+
     let params = ProcessParams {
         image_type,
         profile: profile.clone(),
         conversion: ConversionParams {
+            rendering,
+            print: None,
             film_base,
             exposure: args.exposure,
             tolerance: 0.0016,
             auto_ccr: true,
-            cast_removal: 1.0,
+            cast_removal: look.cast_removal.unwrap_or(1.0),
             d_max: None,
             cast_fit: None,
             region: None,
@@ -272,7 +283,7 @@ pub fn run(args: RenderArgs) -> anyhow::Result<()> {
         detail: Default::default(),
         // Not Default: the window starts a colour negative with vibrance, and
         // this command exists to show what the window would show.
-        colour: nv_process::ColourParams { acr: args.vibrance.unwrap_or_else(|| nv_process::default_vibrance(image_type)), ..Default::default() },
+        colour: nv_process::ColourParams { acr: args.vibrance.or(look.acr.filter(|_| print)).unwrap_or_else(|| nv_process::default_vibrance(image_type)), ..Default::default() },
         input,
     };
 
@@ -283,7 +294,9 @@ pub fn run(args: RenderArgs) -> anyhow::Result<()> {
         eprintln!("Infrared is only available for colour negatives. Dust removal is off. Use --dust-method software for this film.");
         params.dust.mode = nv_process::DustMode::Off;
     }
-    if !args.no_auto_tone {
+    // The print sets its own brightness and contrast.
+    let auto_tone = !args.no_auto_tone && !print;
+    if auto_tone {
         let proxy = nv_process::Proxy::from_raw(&buf, usize::MAX);
         params.tone = nv_process::auto_tone(&proxy, &params);
     }
@@ -300,7 +313,7 @@ pub fn run(args: RenderArgs) -> anyhow::Result<()> {
 
     println!(
         "Processing: type={:?} profile='{}' base={:?} exposure={} auto-levels={} (black {:.4}, white {:.4}, midtone {:.3})",
-        params.image_type, profile.name, params.conversion.film_base, args.exposure, !args.no_auto_tone, params.tone.black_point, params.tone.white_point, params.tone.midtone
+        params.image_type, profile.name, params.conversion.film_base, args.exposure, auto_tone, params.tone.black_point, params.tone.white_point, params.tone.midtone
     );
     println!("Dust: mode={:?} method={:?} defect={:?} detection={}", params.dust.mode, params.dust.method, params.dust.defect, params.dust.detection);
     match (args.dpi, params.deconv.is_off()) {

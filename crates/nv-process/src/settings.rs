@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::params::{ImageType, ProcessParams, ToneParams};
+use crate::params::{ImageType, PrintFit, ProcessParams, Rendering, ToneParams};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,6 +16,8 @@ pub struct Settings {
     pub film_base: Option<[f32; 3]>,
     pub d_max: Option<[f32; 3]>,
     pub cast_fit: Option<[[f32; 2]; 3]>,
+    pub rendering: Option<Rendering>,
+    pub print: Option<PrintFit>,
     pub exposure: Option<f32>,
     pub cast_removal: Option<f32>,
     pub black_point: Option<f32>,
@@ -60,6 +62,8 @@ macro_rules! each_field {
             film_base,
             d_max,
             cast_fit,
+            rendering,
+            print,
             exposure,
             cast_removal,
             black_point,
@@ -97,6 +101,18 @@ impl Settings {
         *self == Settings::default()
     }
 
+    /// What goes with a rendering, and what every new roll starts from with
+    /// [`Rendering::Print`]. The print keeps the film's colours, so it needs
+    /// neither the vibrance that made up for losing them nor the full cast
+    /// removal, which takes real colour out with the cast.
+    pub fn for_rendering(rendering: Rendering) -> Settings {
+        let (cast, vibrance) = match rendering {
+            Rendering::Print => (crate::conversion::PRINT_CAST, 0.0),
+            Rendering::Classic => (1.0, crate::default_vibrance(ImageType::ColourNegative)),
+        };
+        Settings { rendering: Some(rendering), cast_removal: Some(cast), acr: Some(vibrance), ..Default::default() }
+    }
+
     /// Put these settings on top of `p`.
     pub fn apply_to(&self, p: &mut ProcessParams) {
         if let Some(v) = self.image_type {
@@ -115,6 +131,12 @@ impl Settings {
         }
         if let Some(v) = self.cast_fit {
             p.conversion.cast_fit = Some(v);
+        }
+        if let Some(v) = self.rendering {
+            p.conversion.rendering = v;
+        }
+        if let Some(v) = self.print {
+            p.conversion.print = Some(v);
         }
         if let Some(v) = self.exposure {
             p.conversion.exposure = v;
@@ -228,6 +250,8 @@ impl Settings {
                 _ => None,
             },
             cast_fit: (old.conversion.cast_fit != new.conversion.cast_fit).then_some(new.conversion.cast_fit).flatten(),
+            rendering: ch(old.conversion.rendering, new.conversion.rendering),
+            print: (old.conversion.print != new.conversion.print).then_some(new.conversion.print).flatten(),
             exposure: chf(old.conversion.exposure, new.conversion.exposure),
             cast_removal: chf(old.conversion.cast_removal, new.conversion.cast_removal),
             black_point: chf(old.tone.black_point, new.tone.black_point),

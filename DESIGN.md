@@ -570,6 +570,38 @@ would give a 1:1 view from a low-resolution preview is not built.
 
 ### 7.4 Negative conversion
 
+There are two renderings. **Photo Print** is what new rolls start with. **Classic** is what rolls
+made before it use, and they keep it: a roll that does not say which is Classic.
+
+#### Photo Print
+
+Each part of the job has one owner:
+
+- **The scan** delivers transmission and nothing else. What a scanner does to it belongs in the
+  driver or a scanner profile.
+- **The film profile** says how the film records grey: the neutral line, red and blue density as
+  `offset + slope · green` (`neutral`), and the dye crosstalk. A stock that was never measured
+  uses `GENERIC_NEUTRAL`.
+- **The print** is the same for every film: one S-curve in the perceptual encoding,
+  `1 / (1 + exp(-6.5 · (d - mid)))`, for all three channels.
+- **The picture** decides only its brightness (`mid`, halfway between the mean density and the
+  middle of its 5-95% range) and a share of its own cast. Cast Removal is that share, 0.25 unless
+  changed. Holder and bare lamp are left out of the measurement.
+
+Classic fits the neutral axis to each picture. That takes the main colour of the scene for a cast:
+on one roll of Kodak GC 400 the fitted slopes ran from 0.67 to 0.93 in red and from 0.52 to 1.22 in
+blue, where the photo lab's prints of the same seven frames had one line for the whole roll. It
+then uses density as if it were light, which makes the picture pale.
+
+Measured against the lab's prints (aligned, 150 x 100 places per frame, root mean square in
+8-bit levels): Classic with auto levels 19 to 57, with 0.35 to 0.68 of the lab's colour strength;
+Photo Print 19 to 37, with 0.66 to 1.19. Auto Levels sets only the black and white points of a
+print, because `mid` has already placed its brightness. A full 3 × 3 matrix fitted to six frames did
+not help the seventh, so the generic profile does not carry one from there. The lab corrected its
+prints by eye or machine, so they are a guide to a pleasing picture and not to exact colour.
+
+#### Classic
+
 The conversion is in **density space** with a measured film base (the SilverFast parameter model
 of F§4.2 and NegPy's density approach of F§19.4):
 
@@ -600,7 +632,7 @@ of F§4.2 and NegPy's density approach of F§19.4):
    preview is read inside its rectangle, without the bare lamp beside the film.
 
 **Film profiles** (`nv-film`) are an open JSON format (id, vendor, name, ISO, kind, base,
-gamma, maximum density, crosstalk, curve, and `measured_on`). Built in: Generic colour negative,
+gamma, maximum density, crosstalk, neutral line, curve, and `measured_on`). Built in: Generic colour negative,
 Generic B&W negative, Generic positive, and four named stocks (Kodak Portra 400, Kodak Gold 200,
 Fuji Superia 400, Kodak T-Max 400). **The four named stocks are starting points, not
 measurements** (their `measured_on` is empty). **Create Film Profile…** builds a profile from a
