@@ -107,7 +107,7 @@ impl Settings {
     /// removal, which takes real colour out with the cast.
     pub fn for_rendering(rendering: Rendering) -> Settings {
         let (cast, vibrance) = match rendering {
-            Rendering::Print => (crate::conversion::PRINT_CAST, 0.0),
+            Rendering::Print => (crate::photo_print::PRINT_CAST, 0.0),
             Rendering::Classic => (1.0, crate::default_vibrance(ImageType::ColourNegative)),
         };
         Settings { rendering: Some(rendering), cast_removal: Some(cast), acr: Some(vibrance), ..Default::default() }

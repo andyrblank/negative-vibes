@@ -1,4 +1,4 @@
-use crate::profile::{FilmKind, FilmProfile};
+use crate::{epson_v500, profile::{FilmKind, FilmProfile}};
 
 /// Built-in film profiles shipped with the application.
 pub fn builtin_profiles() -> Vec<FilmProfile> {
@@ -8,6 +8,8 @@ pub fn builtin_profiles() -> Vec<FilmProfile> {
         FilmProfile::generic_positive(),
         kodak_portra_400(),
         kodak_gold_200(),
+        epson_v500::kodak_200(),
+        epson_v500::kodak_gc_400(),
         fuji_superia_400(),
         kodak_tmax_400(),
     ]

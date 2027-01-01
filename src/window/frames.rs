@@ -973,7 +973,7 @@ fn positive_thumbnail(src: &Source, mut params: nv_process::ProcessParams) -> Op
     if params.conversion.film_base.is_none() {
         params.conversion.film_base = Some(match &region {
             Some(frame) => nv_process::estimate_film_base_in(frame, Some([0.0, 0.0, 1.0, 1.0])),
-            None => nv_process::estimate_film_base_proxy(&whole),
+            None => nv_process::estimate_film_base_in(&whole, None),
         });
     }
     let picture = region.unwrap_or(whole);

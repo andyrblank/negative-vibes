@@ -1,6 +1,7 @@
 pub mod builder;
 pub mod builtin;
 pub mod detect;
+mod epson_v500;
 pub mod library;
 pub mod profile;
 

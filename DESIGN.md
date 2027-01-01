@@ -588,17 +588,30 @@ Each part of the job has one owner:
   middle of its 5-95% range) and a share of its own cast. Cast Removal is that share, 0.25 unless
   changed. Holder and bare lamp are left out of the measurement.
 
+The rendering is in `nv-process/src/photo_print.rs`. What was measured on one scanner is in files
+named after it: `epson_v500.rs` in `nv-process` (lamp and holder beside the film, safe exposure)
+and in `nv-film` (neutral lines).
+
 Classic fits the neutral axis to each picture. That takes the main colour of the scene for a cast:
 on one roll of Kodak GC 400 the fitted slopes ran from 0.67 to 0.93 in red and from 0.52 to 1.22 in
 blue, where the photo lab's prints of the same seven frames had one line for the whole roll. It
 then uses density as if it were light, which makes the picture pale.
 
 Measured against the lab's prints (aligned, 150 x 100 places per frame, root mean square in
-8-bit levels): Classic with auto levels 19 to 57, with 0.35 to 0.68 of the lab's colour strength;
-Photo Print 19 to 37, with 0.66 to 1.19. Auto Levels sets only the black and white points of a
-print, because `mid` has already placed its brightness. A full 3 × 3 matrix fitted to six frames did
-not help the seventh, so the generic profile does not carry one from there. The lab corrected its
-prints by eye or machine, so they are a guide to a pleasing picture and not to exact colour.
+8-bit levels, mean of the frames) on two films of 2004. The conversion was fitted to the first and
+then tried on the second, which gave the same curve (6.5 in green, 9.4 and 9.5 in red):
+
+| Neutral line | Kodak GC 400, 7 frames | Kodak 200, 8 frames |
+|---|---|---|
+| Kodak GC 400's own | 20.8 | 18.5 |
+| Kodak 200's own | 22.7 | 14.3 |
+| their mean, the generic line | 21.0 | 15.4 |
+
+Classic with auto levels is at 19 to 57 on the first film and 17 to 37 on the second, with 0.35 to
+0.81 of the lab's colour strength. Auto Levels sets only the black and white points of a print,
+because `mid` has already placed its brightness. A full 3 × 3 matrix fitted to six frames did not
+help the seventh. The lab corrected its prints by eye or machine, so they are a guide to a pleasing
+picture and not to exact colour.
 
 #### Classic
 
@@ -633,8 +646,9 @@ of F§4.2 and NegPy's density approach of F§19.4):
 
 **Film profiles** (`nv-film`) are an open JSON format (id, vendor, name, ISO, kind, base,
 gamma, maximum density, crosstalk, neutral line, curve, and `measured_on`). Built in: Generic colour negative,
-Generic B&W negative, Generic positive, and four named stocks (Kodak Portra 400, Kodak Gold 200,
-Fuji Superia 400, Kodak T-Max 400). **The four named stocks are starting points, not
+Generic B&W negative, Generic positive, two stocks whose neutral line was fitted to a lab's prints
+(Kodak 200 and Kodak GC 400, see above), and four named stocks (Kodak Portra 400, Kodak Gold 200,
+Fuji Superia 400, Kodak T-Max 400). **The last four are starting points, not
 measurements** (their `measured_on` is empty). **Create Film Profile…** builds a profile from a
 scan of unexposed base and an evenly stepped grey wedge exposed on the same film (base from the
 base, dye gammas from a log-log fit against green, maximum densities from the densest usable

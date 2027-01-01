@@ -9,13 +9,7 @@ pub enum FilmKind {
     BwReversal,
 }
 
-/// Where grey lies on a colour negative whose stock is not known: red and blue
-/// density as `(offset, slope)` against green.
-///
-/// Measured on seven frames of Kodak GC 400 (2004) scanned on an Epson V500,
-/// against the photo lab's own prints of them. The lab's grey stayed on this
-/// line for the whole roll (offsets within 0.02 in red and 0.05 in blue).
-pub const GENERIC_NEUTRAL: [[f32; 2]; 2] = [[0.062, 0.69], [-0.02, 0.81]];
+pub use crate::epson_v500::GENERIC_NEUTRAL;
 
 /// Open film-profile format (§7.4 of DESIGN.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
