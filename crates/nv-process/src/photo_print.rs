@@ -15,9 +15,14 @@ const STOP_DENSITY: f32 = 0.18;
 /// How much each channel counts when the picture's brightness is measured.
 const PRINT_WEIGHTS: [f32; 3] = [0.25, 0.65, 0.10];
 /// The share of a picture's own cast the print takes out unless told
-/// otherwise. Against the lab's prints 0.25 is as close as 0 and keeps the
-/// colours; 0.5 costs 30% of their strength, and 1 half of it.
-pub(crate) const PRINT_CAST: f32 = 0.25;
+/// otherwise: how far its middle colour is moved towards [`TYPICAL_CAST`].
+pub(crate) const PRINT_CAST: f32 = 0.45;
+/// The middle colour of an ordinary picture, red and blue density less green.
+/// It is not grey: skin, wood, leaves and sunlight are yellowish. Taking grey
+/// for it makes a picture with little yellow in it, such as people in dark
+/// clothes, cold and its skin pink. This and the share were fitted to a photo
+/// lab's prints of 15 frames on two films.
+const TYPICAL_CAST: [f32; 2] = [0.0, -0.06];
 
 /// Density above base on the scale of green, by the film's neutral line: grey
 /// things come out with three equal values.
@@ -87,7 +92,7 @@ pub(crate) fn print_negative(pixels: &[f32], w: usize, h: usize, params: &Proces
     let line = NeutralLine::of(params);
     let fit = p.print.unwrap_or_else(|| measure_print(pixels, w, h, params));
     let k = p.cast_removal.clamp(0.0, 1.0);
-    let cast = [fit.cast[0] * k, 0.0, fit.cast[1] * k];
+    let cast = [(fit.cast[0] - TYPICAL_CAST[0]) * k, 0.0, (fit.cast[1] - TYPICAL_CAST[1]) * k];
     let mid = fit.mid - (0..3).map(|c| PRINT_WEIGHTS[c] * cast[c]).sum::<f32>() - STOP_DENSITY * p.exposure;
     // Each row sums to one, so grey stays grey.
     let m = params.profile.crosstalk.map(|r| {
@@ -152,7 +157,8 @@ mod tests {
     fn a_print_keeps_grey_grey_and_rises_with_density() {
         let base = [0.43f32, 0.38, 0.28];
         let grey: Vec<[f32; 3]> = (0..3600).map(|i| [0.1 + 1.2 * (i % 60) as f32 / 59.0; 3]).collect();
-        let out = convert_negative(&film(&grey, base), 60, 60, &print_params(base, PRINT_CAST));
+        // A wholly grey picture is not an ordinary one, and would be warmed.
+        let out = convert_negative(&film(&grey, base), 60, 60, &print_params(base, 0.0));
         for px in out.chunks(3) {
             assert!((px[0] - px[1]).abs() < 0.01 && (px[2] - px[1]).abs() < 0.01, "{px:?}");
         }
@@ -174,6 +180,21 @@ mod tests {
         };
         let (print, classic) = (green(&print_params(base, PRINT_CAST)), green(&params(base, 1.0)));
         assert!(print > 0.3 && classic < 0.1, "print {print}, classic {classic}");
+    }
+
+    /// The cast is measured against an ordinary picture, which is a little
+    /// yellow. That one stays as it is; one without yellow gets some.
+    #[test]
+    fn a_print_warms_a_picture_that_is_colder_than_most() {
+        let base = [0.43f32, 0.38, 0.28];
+        let scene = |blue: f32| film(&(0..3600).map(|i| 0.3 + 0.6 * (i % 60) as f32 / 59.0).map(|d| [d, d, d + blue]).collect::<Vec<_>>(), base);
+        let yellow = |px: &[f32], cast: f32| {
+            let out = convert_negative(px, 60, 60, &print_params(base, cast));
+            out[30 * 3 + 1] - out[30 * 3 + 2]
+        };
+        let (ordinary, cold) = (scene(super::TYPICAL_CAST[1]), scene(0.02));
+        assert!((yellow(&ordinary, PRINT_CAST) - yellow(&ordinary, 0.0)).abs() < 0.005);
+        assert!(yellow(&cold, PRINT_CAST) > yellow(&cold, 0.0) + 0.02);
     }
 
     #[test]

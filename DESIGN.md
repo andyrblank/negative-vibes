@@ -590,8 +590,11 @@ Each part of the job has one owner:
 - **The print** is the same for every film: one S-curve in the perceptual encoding,
   `1 / (1 + exp(-6.5 · (d - mid)))`, for all three channels.
 - **The picture** decides only its brightness (`mid`, halfway between the mean density and the
-  middle of its 5-95% range) and a share of its own cast. Cast Removal is that share, 0.25 unless
-  changed. Holder and bare lamp are left out of the measurement.
+  middle of its 5-95% range) and a share of its own cast. Cast Removal is that share, 0.45 unless
+  changed. The cast is measured against an ordinary picture, not against grey: the middle colour of
+  most pictures is a little yellow (`TYPICAL_CAST`, 0.06 less density in blue). Against grey, people
+  in dark clothes came out cold, with pink skin. Holder and bare lamp are left out of the
+  measurement.
 
 The rendering is in `nv-process/src/photo_print.rs`. What was measured on one scanner is in files
 named after it: `epson_v500.rs` in `nv-process` (lamp and holder beside the film, safe exposure)
