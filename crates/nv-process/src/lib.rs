@@ -342,7 +342,8 @@ pub fn auto_tone_cached(proxy: &Proxy, params: &ProcessParams, cache: &RenderCac
 
 /// Estimate film base (the unexposed rebate) from a scan buffer.
 pub fn estimate_film_base(raw: &FrameBuf) -> [f32; 3] {
-    estimate_film_base_proxy(&Proxy::from_raw(raw, DEFAULT_PROXY_PIXELS))
+    // As the window does for a picture without a box, so an export looks like it.
+    estimate_film_base_in(&Proxy::from_raw(raw, DEFAULT_PROXY_PIXELS), None)
 }
 
 /// The share of the picture allowed to be clearer than the film base before
