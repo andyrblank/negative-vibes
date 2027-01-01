@@ -114,12 +114,38 @@ To update, download it again and run the same `flatpak install` command.
 ### 3. Add the scanner's firmware
 
 The V500 forgets its firmware when it is switched off, and the driver sends it again before the first
-scan. The file belongs to Epson, so it is not in this package. It is called `esfw7C.bin` and comes
-with Epson's Linux software for this scanner: look on Epson's website for the Linux driver of the
-Perfection V500 and download the *iscan* bundle for GT-X770 as `deb` package. Epson's software does
-not have to be installed.
+scan. The file belongs to Epson, so it is not in this package. It comes with Epson's Windows driver:
+look on Epson's website for the Perfection V500 Photo, choose Windows, and download the scanner driver
+3.7.7.0 (`Perf_V500_3770_CS.exe`). It is only unpacked, not installed or run.
 
-In the folder with the download:
+In the folder with the download (`7z` is in the package `7zip` or `p7zip-full`):
+
+```sh
+mkdir -p ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data
+7z e Perf_V500_3770_CS.exe ModUsd.cab
+7z e -so ModUsd.cab Esfw7c.bin > ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data/esfw7C.bin
+md5sum ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data/esfw7C.bin
+```
+
+The last line shows the file's checksum. It must be one of these:
+
+| Firmware | MD5 | Where it comes from |
+|---|---|---|
+| 1.08, recommended | `2b4eecefada8dd70b358cd8e88730c36` | Windows driver 3.7.7.0, Mac driver 5.8.23 |
+| 1.02 | `1040ea4baef5413b23a6d7f3996ef83f` | Linux software (*iscan* bundle for GT-X770) |
+
+The driver checks this too, and never sends any other file to the scanner. This is needed only once.
+The first scan after switching the scanner on takes about 12 seconds longer.
+
+If the scanner is listed but opening it fails with "Operation not supported", the file is missing, in
+the wrong place, or not one of these two.
+
+<details>
+<summary>Firmware 1.02 from Epson's Linux software</summary>
+
+If you cannot get the Windows driver, look for the Linux driver of the Perfection V500 and download
+the *iscan* bundle for GT-X770 as `deb` package. `dpkg-deb` exists on Debian, Ubuntu and Mint, and can
+be installed on most other systems.
 
 ```sh
 tar -xzf iscan-gt-x770-bundle-*.x64.deb.tar.gz
@@ -129,11 +155,7 @@ dpkg-deb --fsys-tarfile iscan-gt-x770-bundle-*/plugins/iscan-plugin-gt-x770_*.de
   > ~/.var/app/io.github.cschalle.NegativeVibes.Devel/data/esfw7C.bin
 ```
 
-`dpkg-deb` exists on Debian, Ubuntu and Mint, and can be installed on most other systems. This is
-needed only once. The first scan after switching the scanner on then takes about 12 seconds longer.
-
-If the scanner is listed but opening it fails with "Operation not supported", the file is missing or
-in the wrong place.
+</details>
 
 ### Building the Flatpak yourself
 
