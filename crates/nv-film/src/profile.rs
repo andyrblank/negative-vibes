@@ -9,7 +9,7 @@ pub enum FilmKind {
     BwReversal,
 }
 
-pub use crate::epson_v500::GENERIC_NEUTRAL;
+pub use crate::epson_v500::{GENERIC_MIX, GENERIC_NEUTRAL};
 
 /// Open film-profile format (§7.4 of DESIGN.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +55,17 @@ pub struct MeasuredOn {
 }
 
 impl FilmProfile {
+    /// How By Film separates the colours (each row sums to one): this film's own crosstalk if it
+    /// was measured on a target, else [`GENERIC_MIX`].
+    pub fn mix(&self) -> [[f32; 3]; 3] {
+        let measured = self.measured_on.is_some() && self.crosstalk != Self::generic_colour_negative().crosstalk;
+        let sums = self.crosstalk.map(|r| r.iter().sum::<f32>());
+        if !measured || sums.iter().any(|s| *s < 0.1) {
+            return GENERIC_MIX;
+        }
+        [0, 1, 2].map(|r| self.crosstalk[r].map(|v| v / sums[r]))
+    }
+
     pub fn identity() -> Self {
         Self {
             schema: 1,

@@ -49,6 +49,10 @@ pub struct PrintFit {
     pub mid: f32,
     /// How far the picture's median red and blue lie off the film's neutral line.
     pub cast: [f32; 2],
+    /// Skin that would come out pink: how much less blue it needs, and how sure it is that this is
+    /// skin (0 to 1). Absent without skin, or if measured on a roll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

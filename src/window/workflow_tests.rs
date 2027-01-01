@@ -75,7 +75,7 @@ fn edit_selection_during_scan_and_switch_rolls() {
         assert!(row.is_visible());
         assert_eq!((row.selected(), now()), (1, (Rendering::Classic, 1.0, 40.0)));
         row.set_selected(0);
-        assert_eq!(now(), (Rendering::Print, 0.25, 0.0));
+        assert_eq!(now(), (Rendering::Print, 0.45, 0.0));
         row.set_selected(1);
         assert_eq!(now(), (Rendering::Classic, 1.0, 40.0));
         assert!(row.tooltip_text().is_some_and(|t| t.contains('\n')));

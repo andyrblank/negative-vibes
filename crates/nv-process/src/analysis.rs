@@ -54,7 +54,7 @@ pub fn roll_analysis(frames: &[FrameAnalysis]) -> Option<FrameAnalysis> {
         }
     }
     let of = |f: &dyn Fn(&FrameAnalysis) -> f32| median(frames.iter().map(f).collect());
-    let print = PrintFit { mid: of(&|a| a.print.mid), cast: [of(&|a| a.print.cast[0]), of(&|a| a.print.cast[1])] };
+    let print = PrintFit { mid: of(&|a| a.print.mid), cast: [of(&|a| a.print.cast[0]), of(&|a| a.print.cast[1])], skin: None };
     Some(FrameAnalysis { film_base: m3(&|a| a.film_base), d_max: m3(&|a| a.d_max), cast_fit, print })
 }
 
@@ -67,7 +67,7 @@ impl FrameAnalysis {
 
 /// The settings a roll analysis sets, as a mask for clearing them again.
 pub fn analysis_fields() -> Settings {
-    FrameAnalysis { film_base: [0.0; 3], d_max: [0.0; 3], cast_fit: [[0.0; 2]; 3], print: PrintFit { mid: 0.0, cast: [0.0; 2] } }.settings()
+    FrameAnalysis { film_base: [0.0; 3], d_max: [0.0; 3], cast_fit: [[0.0; 2]; 3], print: PrintFit { mid: 0.0, cast: [0.0; 2], skin: None } }.settings()
 }
 
 #[cfg(test)]

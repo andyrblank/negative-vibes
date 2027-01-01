@@ -23,6 +23,20 @@ pub(crate) const PRINT_CAST: f32 = 0.45;
 /// clothes, cold and its skin pink. This and the share were fitted to a photo
 /// lab's prints of 15 frames on two films.
 const TYPICAL_CAST: [f32; 2] = [0.0, -0.06];
+/// Blue density less green of skin in daylight on the lab's prints is about
+/// -0.05. Above this it is pink, whatever the rest of the picture looks like.
+const SKIN_BLUE: f32 = -0.03;
+/// The most a picture is warmed for its skin. It may be a pink dress.
+const SKIN_REACH: f32 = 0.09;
+/// Skin counts from this share of the picture, and fully at twice that.
+const SKIN_SHARE: f32 = 0.05;
+
+/// Whether this may be skin: clearly more red than green, blue not far from
+/// green, and neither dark nor nearly white.
+fn like_skin(d: [f32; 3], light: f32) -> bool {
+    let (red, blue) = (d[0] - d[1], d[2] - d[1]);
+    red > 0.08 && red < 0.24 && blue > -0.16 && blue < 0.09 && light > -0.12 && light < 0.30
+}
 
 /// Density above base on the scale of green, by the film's neutral line: grey
 /// things come out with three equal values.
@@ -59,18 +73,20 @@ pub(crate) fn measure_print(pixels: &[f32], w: usize, h: usize, params: &Process
     // well. Scattered light makes it far from black: it starts just above the densest film.
     let holder = seen.iter().filter(|px| lamp(px)).count() * 50 > seen.len();
     let darkest = line.base[1] * 10f32.powf(if holder { -crate::epson_v500::HOLDER_DENSITY } else { -3.0 });
-    let (mut light, mut red, mut blue) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut light, mut red, mut blue, mut all) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for px in seen {
         if lamp(px) || px[1] < darkest {
             continue;
         }
         let d = line.apply(px);
-        light.push((0..3).map(|c| PRINT_WEIGHTS[c] * d[c]).sum::<f32>());
+        let l = (0..3).map(|c| PRINT_WEIGHTS[c] * d[c]).sum::<f32>();
+        light.push(l);
+        all.push((d, l));
         red.push(d[0] - d[1]);
         blue.push(d[2] - d[1]);
     }
     if light.len() < 100 {
-        return PrintFit { mid: 0.6, cast: [0.0; 2] };
+        return PrintFit { mid: 0.6, cast: [0.0; 2], skin: None };
     }
     let at = |v: &mut Vec<f32>, p: f32| {
         let k = ((v.len() - 1) as f32 * p) as usize;
@@ -80,11 +96,15 @@ pub(crate) fn measure_print(pixels: &[f32], w: usize, h: usize, params: &Process
     // Halfway between the mean and the middle of the range. Each is off by
     // about 0.07 against the lab's exposure, but seldom in the same direction.
     let middle = (at(&mut light, 0.05) + at(&mut light, 0.95)) / 2.0;
-    PrintFit { mid: (mean + middle) / 2.0, cast: [at(&mut red, 0.5), at(&mut blue, 0.5)] }
+    let mid = (mean + middle) / 2.0;
+    let mut skin: Vec<f32> = all.iter().filter(|(d, l)| like_skin(*d, l - mid)).map(|(d, _)| d[2] - d[1]).collect();
+    let share = skin.len() as f32 / all.len() as f32;
+    let skin = (share > SKIN_SHARE).then(|| [at(&mut skin, 0.5) - SKIN_BLUE, ((share - SKIN_SHARE) / SKIN_SHARE).min(1.0)]);
+    PrintFit { mid, cast: [at(&mut red, 0.5), at(&mut blue, 0.5)], skin }
 }
 
 /// Stage 4 as a photo print: density on the film's neutral line, the part of
-/// the picture's cast that `cast_removal` says, the profile's dye crosstalk,
+/// the picture's cast that `cast_removal` says, the mix that separates the colours,
 /// then one S-curve in the perceptual encoding for all channels. A channel
 /// keeps its distance from the others, which is the colour of the picture.
 pub(crate) fn print_negative(pixels: &[f32], w: usize, h: usize, params: &ProcessParams) -> Vec<f32> {
@@ -93,13 +113,13 @@ pub(crate) fn print_negative(pixels: &[f32], w: usize, h: usize, params: &Proces
     let fit = p.print.unwrap_or_else(|| measure_print(pixels, w, h, params));
     let k = p.cast_removal.clamp(0.0, 1.0);
     let cast = [(fit.cast[0] - TYPICAL_CAST[0]) * k, 0.0, (fit.cast[1] - TYPICAL_CAST[1]) * k];
+    let cast = match fit.skin {
+        // Only ever warmer, and not at all with the cast removal off.
+        Some([blue, sure]) => [cast[0], 0.0, cast[2] + sure * (k / PRINT_CAST).min(1.0) * (blue - cast[2]).clamp(0.0, SKIN_REACH)],
+        None => cast,
+    };
     let mid = fit.mid - (0..3).map(|c| PRINT_WEIGHTS[c] * cast[c]).sum::<f32>() - STOP_DENSITY * p.exposure;
-    // Each row sums to one, so grey stays grey.
-    let m = params.profile.crosstalk.map(|r| {
-        let sum: f32 = r.iter().sum();
-        if p.auto_ccr && sum > 0.1 { r.map(|v| v / sum) } else { r }
-    });
-    let m = if p.auto_ccr { m } else { IDENTITY };
+    let m = if p.auto_ccr { params.profile.mix() } else { IDENTITY };
 
     // The curve ends in linear light, like every conversion.
     const LUT: usize = 4096;
@@ -195,6 +215,31 @@ mod tests {
         let (ordinary, cold) = (scene(super::TYPICAL_CAST[1]), scene(0.02));
         assert!((yellow(&ordinary, PRINT_CAST) - yellow(&ordinary, 0.0)).abs() < 0.005);
         assert!(yellow(&cold, PRINT_CAST) > yellow(&cold, 0.0) + 0.02);
+    }
+
+    /// People in black and white: the picture as a whole has no cast to go by, the skin has.
+    #[test]
+    fn a_print_warms_pink_skin_and_leaves_good_skin() {
+        let base = [0.43f32, 0.38, 0.28];
+        let scene = |share: usize, blue: f32| {
+            let px: Vec<[f32; 3]> = (0..3600).map(|i| if i % 100 < share { [0.84, 0.7, 0.7 + blue] } else { [if i % 2 == 0 { 0.3 } else { 1.0 }; 3] }).collect();
+            film(&px, base)
+        };
+        let p = print_params(base, PRINT_CAST);
+        let blue = |px: &[f32], p: &ProcessParams| convert_negative(px, 60, 60, p)[2];
+        let without = |px: &[f32]| {
+            let mut p = p.clone();
+            p.conversion.print = Some(crate::params::PrintFit { skin: None, ..super::measure_print(px, 60, 60, &p) });
+            blue(px, &p)
+        };
+        let (pink, good, little) = (scene(20, 0.03), scene(20, -0.06), scene(3, 0.03));
+        assert!(blue(&pink, &p) < without(&pink) * 0.9, "{} {}", blue(&pink, &p), without(&pink));
+        assert_eq!(blue(&good, &p), without(&good));
+        assert_eq!(blue(&little, &p), without(&little));
+        let off = print_params(base, 0.0);
+        assert_eq!(super::measure_print(&pink, 60, 60, &off).skin.map(|s| s[1]), Some(1.0));
+        let plain = ProcessParams { conversion: crate::params::ConversionParams { print: Some(crate::params::PrintFit { skin: None, ..super::measure_print(&pink, 60, 60, &off) }), ..off.conversion.clone() }, ..off.clone() };
+        assert_eq!(blue(&pink, &off), blue(&pink, &plain), "no cast removal, no warming");
     }
 
     #[test]

@@ -587,6 +587,11 @@ Each part of the job has one owner:
 - **The film profile** says how the film records grey: the neutral line, red and blue density as
   `offset + slope · green` (`neutral`), and the dye crosstalk. A stock that was never measured
   uses `GENERIC_NEUTRAL`.
+- **The mix** (`FilmProfile::mix`) separates the colours: the film's own crosstalk if a target was
+  measured, else `GENERIC_MIX`. Without it red holds a good deal of green, and skin has two thirds of
+  the lab's colour. Fitted to one stock it also brought the other closer: the mean colour error
+  (CIE Lab distance) of 7 frames of GC 400 fell from 9.8 to 9.7, of 8 frames of Kodak 200 from 7.2
+  to 6.0.
 - **The print** is the same for every film: one S-curve in the perceptual encoding,
   `1 / (1 + exp(-6.5 · (d - mid)))`, for all three channels.
 - **The picture** decides only its brightness (`mid`, halfway between the mean density and the
@@ -595,6 +600,10 @@ Each part of the job has one owner:
   most pictures is a little yellow (`TYPICAL_CAST`, 0.06 less density in blue). Against grey, people
   in dark clothes came out cold, with pink skin. Holder and bare lamp are left out of the
   measurement.
+- **Skin**, where there is enough of it, says more than the whole picture. Skin that would be pink
+  warms the picture, never the other way round, by at most 0.09 in blue density. On a picture of
+  hands on a black suit and a white dress the overall colour gave no hint. Other things of that
+  colour can be taken for skin; Cast Removal at 0 turns this off as well.
 
 The rendering is in `nv-process/src/photo_print.rs`. What was measured on one scanner is in files
 named after it: `epson_v500.rs` in `nv-process` (lamp and holder beside the film, safe exposure)
@@ -617,8 +626,7 @@ then tried on the second, which gave the same curve (6.5 in green, 9.4 and 9.5 i
 
 By Picture with auto levels is at 19 to 57 on the first film and 17 to 37 on the second, with 0.35 to
 0.81 of the lab's colour strength. Auto Levels sets only the black and white points of a print,
-because `mid` has already placed its brightness. A full 3 × 3 matrix fitted to six frames did not
-help the seventh. The lab corrected its prints by eye or machine, so they are a guide to a pleasing
+because `mid` has already placed its brightness. The lab corrected its prints by eye or machine, so they are a guide to a pleasing
 picture and not to exact colour.
 
 #### By Picture (classic)

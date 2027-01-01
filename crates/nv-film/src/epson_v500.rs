@@ -11,6 +11,14 @@ use crate::profile::{FilmProfile, MeasuredOn};
 /// offset and 0.07 in slope, which is what picking the stock is worth.
 pub const GENERIC_NEUTRAL: [[f32; 2]; 2] = [[0.044, 0.685], [0.017, 0.775]];
 
+/// How much of the other two densities a colour negative's red, green and blue hold, undone: the
+/// rows make red, green and blue, and each sums to one, so grey stays grey. Red is the one that
+/// matters. Uncorrected, skin has two thirds of its colour.
+///
+/// Fitted to the same prints as the neutral lines. A fit to either stock alone brought the other
+/// closer to its prints as well, so this is the scanner's and not one film's.
+pub const GENERIC_MIX: [[f32; 3]; 3] = [[1.35, -0.45, 0.10], [0.0, 0.92, 0.08], [-0.15, 0.20, 0.95]];
+
 /// The scanner, as the window and the rolls name it.
 pub const SCANNER: &str = "Epson Perfection V500 Photo";
 
@@ -52,6 +60,15 @@ pub(crate) fn profiles() -> [FilmProfile; 2] {
 mod tests {
     use super::*;
     use crate::builtin_profiles;
+
+    #[test]
+    fn the_mix_keeps_grey_and_a_measured_film_keeps_its_own() {
+        assert!(GENERIC_MIX.iter().all(|r| (r.iter().sum::<f32>() - 1.0).abs() < 1e-5));
+        assert!(profiles().iter().all(|p| p.mix() == GENERIC_MIX));
+        let mut own = profiles()[0].clone();
+        own.crosstalk = [[1.0, -0.2, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        assert!((own.mix()[0][0] - 1.25).abs() < 1e-5 && (own.mix()[0][1] + 0.25).abs() < 1e-5);
+    }
 
     /// The generic line stands for the measured stocks: their mean, or it is nobody's.
     #[test]
