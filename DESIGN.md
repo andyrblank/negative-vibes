@@ -601,8 +601,8 @@ Each part of the job has one owner:
   in dark clothes came out cold, with pink skin. Holder and bare lamp are left out of the
   measurement.
 - **Skin**, where there is enough of it, says more than the whole picture. Skin that would be pink
-  warms the picture, never the other way round, by at most 0.09 in blue density. On a picture of
-  hands on a black suit and a white dress the overall colour gave no hint. Other things of that
+  warms the picture, never the other way round, by at most 0.09 in blue density. In a picture
+  that is mostly black and white the overall colour gives no hint. Other things of that
   colour can be taken for skin; Cast Removal at 0 turns this off as well.
 
 The rendering is in `nv-process/src/photo_print.rs`. What was measured on one scanner is in files
