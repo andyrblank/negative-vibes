@@ -26,13 +26,13 @@ const TYPES: [(&str, ImageType); 4] = [
 ];
 
 /// Profiles that suit an image type, generic first.
-fn stocks_for(t: ImageType) -> Vec<FilmProfile> {
+fn stocks_for(t: ImageType, scanner: &str) -> Vec<FilmProfile> {
     let kind = |k: &FilmKind| match t {
         ImageType::ColourNegative => *k == FilmKind::ColourNegative,
         ImageType::BwNegative => *k == FilmKind::BwNegative,
         ImageType::Positive | ImageType::Kodachrome => matches!(k, FilmKind::ColourReversal | FilmKind::BwReversal),
     };
-    let mut v: Vec<FilmProfile> = nv_film::all_profiles().into_iter().filter(|p| kind(&p.kind)).collect();
+    let mut v: Vec<FilmProfile> = nv_film::profiles_for(scanner).into_iter().filter(|p| kind(&p.kind)).collect();
     v.sort_by_key(|p| p.vendor != "Generic");
     v
 }
@@ -203,10 +203,10 @@ impl Window {
             done_label,
         });
         let fill_stocks = {
-            let g = g.clone();
+            let (g, scanner) = (g.clone(), self.film_scanner());
             Rc::new(move || {
                 let t = TYPES[(g.type_row.selected() as usize).min(3)].1;
-                let list = stocks_for(t);
+                let list = stocks_for(t, &scanner);
                 let labels: Vec<String> =
                     list.iter().map(|p| if p.vendor == "Generic" { tr_format!("Generic {}", tr(&p.name)) } else { format!("{} {}", p.vendor, p.name) }).collect();
                 g.stock_row.set_model(Some(&gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>())));
@@ -554,11 +554,11 @@ mod tests {
     #[test]
     fn every_image_type_has_stocks_and_generic_comes_first() {
         for (_, t) in TYPES {
-            let list = stocks_for(t);
+            let list = stocks_for(t, "");
             assert!(!list.is_empty(), "{t:?}");
             assert_eq!(list[0].vendor, "Generic", "{t:?}");
         }
-        assert!(stocks_for(ImageType::ColourNegative).iter().all(|p| p.kind == FilmKind::ColourNegative));
+        assert!(stocks_for(ImageType::ColourNegative, "").iter().all(|p| p.kind == FilmKind::ColourNegative));
     }
 
     #[test]

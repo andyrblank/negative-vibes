@@ -338,9 +338,6 @@ msgstr "Elegir…"
 msgid "City"
 msgstr "Ciudad"
 
-msgid "Classic"
-msgstr "Clásico"
-
 msgid "Clear"
 msgstr "Borrar"
 
@@ -865,15 +862,6 @@ msgstr "Un valor mayor elimina más dominante y parte del color propio de la ima
 
 msgid "Measured on the preview of a colour negative; otherwise normal"
 msgstr "Se mide en la vista previa de un negativo en color; si no, la normal"
-
-msgid "Photo Print"
-msgstr "Copia fotográfica"
-
-msgid "Photo Print keeps the film's own colours. Classic is for rolls already edited that way."
-msgstr "Copia fotográfica conserva los colores propios de la película. Clásico es para los carretes ya editados así."
-
-msgid "Rendering"
-msgstr "Conversión a positivo"
 
 msgid "Show what is on screen at full quality when zoomed in"
 msgstr "Ver a máxima calidad lo que hay en pantalla al ampliar"
@@ -2557,3 +2545,18 @@ msgstr "Activa HQ abajo y amplía para ver todo el efecto"
 
 msgid "Zoom in to see the full effect"
 msgstr "Amplía para ver todo el efecto"
+
+msgid "Negative Balance"
+msgstr "Equilibrio del negativo"
+
+msgid "Where the colours of a negative are balanced from"
+msgstr "De dónde sale el equilibrio de color de un negativo"
+
+msgid "By Film"
+msgstr "Según la película"
+
+msgid "By Picture"
+msgstr "Según la foto"
+
+msgid "By Film: uses the film profile, and prints every picture with the same contrast, like photo paper. Keeps strong colours. Best with a film measured on your scanner.\n\nBy Picture: works the balance out from each picture, for any film and scanner. A picture that is mostly one colour comes out paler."
+msgstr "Según la película: usa el perfil de la película y positiva todas las fotos con el mismo contraste, como el papel fotográfico. Conserva los colores vivos. Funciona mejor con una película medida en su escáner.\n\nSegún la foto: calcula el equilibrio a partir de cada foto, para cualquier película y escáner. Una foto con un color dominante queda más pálida."

@@ -954,7 +954,7 @@ impl Window {
 
         // Initialise default processing params (generic colour negative).
         let profiles = builtin_profiles();
-        let default_params = settings::fresh_params();
+        let default_params = settings::fresh_params(&self.film_scanner());
         let _ = &profiles;
         *self.imp().history.borrow_mut() = history::History::new(default_params.clone(), history::Scope::Frame);
         *self.imp().proc_params.borrow_mut() = Some(default_params);
@@ -1129,11 +1129,11 @@ impl Window {
         image_group.add(&angle_row);
         *self.imp().angle_row.borrow_mut() = Some(angle_row);
 
-        let profiles = nv_film::all_profiles();
+        let profiles = nv_film::profiles_for(&self.film_scanner());
         *self.imp().film_profiles.borrow_mut() = profiles.clone();
-        let profile_names: Vec<&str> = profiles.iter().map(|p| if p.vendor == "Generic" { tr(&p.name) } else { p.name.as_str() }).collect();
+        let profile_names: Vec<String> = profiles.iter().map(film_ui::film_label).collect();
         let profile_row = adw::ComboRow::builder().title(tr("Film Profile")).build();
-        let profile_model = gtk::StringList::new(&profile_names);
+        let profile_model = gtk::StringList::new(&profile_names.iter().map(String::as_str).collect::<Vec<_>>());
         profile_row.set_model(Some(&profile_model));
         image_group.add(&profile_row);
         conv_page.add(&image_group);
@@ -1173,9 +1173,10 @@ impl Window {
 
         let colour_group = adw::PreferencesGroup::builder().title(tr("Colour")).build();
         let rendering_row = adw::ComboRow::builder()
-            .title(tr("Rendering"))
-            .subtitle(tr("Photo Print keeps the film's own colours. Classic is for rolls already edited that way."))
-            .model(&gtk::StringList::new(&[tr("Photo Print"), tr("Classic")]))
+            .title(tr("Negative Balance"))
+            .subtitle(tr("Where the colours of a negative are balanced from"))
+            .tooltip_text(tr("By Film: uses the film profile, and prints every picture with the same contrast, like photo paper. Keeps strong colours. Best with a film measured on your scanner.\n\nBy Picture: works the balance out from each picture, for any film and scanner. A picture that is mostly one colour comes out paler."))
+            .model(&gtk::StringList::new(&[tr("By Film"), tr("By Picture")]))
             .build();
         colour_group.add(&rendering_row);
         let cast_adj = gtk::Adjustment::new(1.0, 0.0, 1.0, 0.05, 0.25, 0.0);
@@ -1955,6 +1956,9 @@ impl Window {
             r.set_selected(image_type_idx);
         }
 
+        if !self.film_profile_list().iter().any(|p| p.id == params.profile.id) {
+            self.show_film_profiles(Some(params.profile.id.clone()));
+        }
         let profiles = self.film_profile_list();
         if let Some(idx) = profiles.iter().position(|p| p.id == params.profile.id)
             && let Some(r) = self.imp().profile_row.borrow().as_ref()

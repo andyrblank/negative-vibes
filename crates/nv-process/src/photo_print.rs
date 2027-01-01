@@ -1,4 +1,4 @@
-//! The Photo Print rendering of a colour negative (DESIGN.md §7.4): the film's own neutral line,
+//! The By Film balance of a colour negative, a photo print (DESIGN.md §7.4): the film's own neutral line,
 //! then one S-curve for every film. It does not depend on the scanner.
 
 use crate::{

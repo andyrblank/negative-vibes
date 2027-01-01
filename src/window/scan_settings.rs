@@ -96,6 +96,16 @@ impl Window {
         self.imp().scanner_name.replace(format!("{} {}", first.vendor, first.model).trim().to_owned());
         *self.imp().scan_state.borrow_mut() = super::imp::ScanUiState::Ready { device_name: first.device_name.clone() };
         self.set_header_scanner(&scanner_title(first));
+        // Nothing opened yet: start as a new roll on this scanner would.
+        if self.imp().roll.borrow().is_none() && !self.has_image() {
+            let now = self.imp().proc_params.borrow().clone();
+            if let Some(mut params) = now {
+                nv_process::Settings::for_rendering(nv_process::epson_v500::default_rendering(&scanner_title(first))).apply_to(&mut params);
+                self.sync_widgets(&params);
+                self.imp().proc_params.replace(Some(params));
+            }
+        }
+        self.refresh_film_profiles();
         self.update_scan_controls();
         self.update_dust_availability();
         self.refresh_button_watch();

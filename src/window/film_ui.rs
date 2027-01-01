@@ -14,24 +14,46 @@ use super::Window;
 
 const KINDS: [(&str, FilmKind); 3] = [("Colour negative", FilmKind::ColourNegative), ("Black and white negative", FilmKind::BwNegative), ("Slide", FilmKind::ColourReversal)];
 
+/// A film as the lists show it, with its maker: "Gold 200" is also a name others could use.
+pub(super) fn film_label(p: &FilmProfile) -> String {
+    if p.vendor == "Generic" { tr(&p.name).to_owned() } else { format!("{} {}", p.vendor, p.name) }
+}
+
 impl Window {
     /// The profiles in the film profile row, in its order.
     pub(super) fn film_profile_list(&self) -> Vec<FilmProfile> {
         let cached = self.imp().film_profiles.borrow().clone();
-        if cached.is_empty() { nv_film::all_profiles() } else { cached }
+        if cached.is_empty() { self.offered_profiles(None) } else { cached }
+    }
+
+    /// The profiles for this scanner, and `keep` if it is not one of them: a roll does not lose
+    /// its film because the list changed.
+    fn offered_profiles(&self, keep: Option<&str>) -> Vec<FilmProfile> {
+        let mut list = nv_film::profiles_for(&self.film_scanner());
+        if let Some(id) = keep.filter(|id| !list.iter().any(|p| p.id == *id)) {
+            list.extend(nv_film::find_profile(id));
+        }
+        list
     }
 
     /// Read the library again and refill the row, keeping the selection.
     pub(super) fn refresh_film_profiles(&self) {
-        let list = nv_film::all_profiles();
         let keep = self.imp().proc_params.borrow().as_ref().map(|p| p.profile.id.clone());
+        self.show_film_profiles(keep);
+    }
+
+    /// Fill the row with `keep` selected.
+    pub(super) fn show_film_profiles(&self, keep: Option<String>) {
+        let list = self.offered_profiles(keep.as_deref());
+        let updating = self.imp().updating_ui.get();
         *self.imp().film_profiles.borrow_mut() = list.clone();
         let Some(row) = self.imp().profile_row.borrow().clone() else { return };
-        let names: Vec<&str> = list.iter().map(|p| if p.vendor == "Generic" { tr(&p.name) } else { p.name.as_str() }).collect();
+        let names: Vec<String> = list.iter().map(film_label).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         self.imp().updating_ui.set(true);
         row.set_model(Some(&gtk::StringList::new(&names)));
         row.set_selected(keep.and_then(|k| list.iter().position(|p| p.id == k)).unwrap_or(0) as u32);
-        self.imp().updating_ui.set(false);
+        self.imp().updating_ui.set(updating);
     }
 
     pub(super) fn open_film_profile_dialog(&self) {

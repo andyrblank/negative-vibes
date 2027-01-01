@@ -570,10 +570,15 @@ would give a 1:1 view from a low-resolution preview is not built.
 
 ### 7.4 Negative conversion
 
-There are two renderings. **Photo Print** is what new rolls start with. **Classic** is what rolls
-made before it use, and they keep it: a roll that does not say which is Classic.
+**Negative Balance** chooses between two renderings. **By Film** (`print` in the files of a roll) is
+a photo print balanced by the film profile; **By Picture** (`classic`) is balanced by each picture.
+A roll that does not say which is By Picture. New rolls start By Film only on a scanner with
+measured films, which so far is the Epson V500 (`epson_v500::default_rendering`): a film's neutral
+line is that of the film *and* the scanner, and nothing converts it, because negatives ignore the
+scanner profile. For the same reason the film list shows the profiles measured on the roll's
+scanner, and the estimated ones only where there are none (`nv_film::profiles_for`).
 
-#### Photo Print
+#### By Film (photo print)
 
 Each part of the job has one owner:
 
@@ -592,7 +597,7 @@ The rendering is in `nv-process/src/photo_print.rs`. What was measured on one sc
 named after it: `epson_v500.rs` in `nv-process` (lamp and holder beside the film, safe exposure)
 and in `nv-film` (neutral lines).
 
-Classic fits the neutral axis to each picture. That takes the main colour of the scene for a cast:
+By Picture fits the neutral axis to each picture. That takes the main colour of the scene for a cast:
 on one roll of Kodak GC 400 the fitted slopes ran from 0.67 to 0.93 in red and from 0.52 to 1.22 in
 blue, where the photo lab's prints of the same seven frames had one line for the whole roll. It
 then uses density as if it were light, which makes the picture pale.
@@ -607,13 +612,13 @@ then tried on the second, which gave the same curve (6.5 in green, 9.4 and 9.5 i
 | Kodak 200's own | 22.7 | 14.3 |
 | their mean, the generic line | 21.0 | 15.4 |
 
-Classic with auto levels is at 19 to 57 on the first film and 17 to 37 on the second, with 0.35 to
+By Picture with auto levels is at 19 to 57 on the first film and 17 to 37 on the second, with 0.35 to
 0.81 of the lab's colour strength. Auto Levels sets only the black and white points of a print,
 because `mid` has already placed its brightness. A full 3 × 3 matrix fitted to six frames did not
 help the seventh. The lab corrected its prints by eye or machine, so they are a guide to a pleasing
 picture and not to exact colour.
 
-#### Classic
+#### By Picture (classic)
 
 The conversion is in **density space** with a measured film base (the SilverFast parameter model
 of F§4.2 and NegPy's density approach of F§19.4):
@@ -647,7 +652,7 @@ of F§4.2 and NegPy's density approach of F§19.4):
 **Film profiles** (`nv-film`) are an open JSON format (id, vendor, name, ISO, kind, base,
 gamma, maximum density, crosstalk, neutral line, curve, and `measured_on`). Built in: Generic colour negative,
 Generic B&W negative, Generic positive, two stocks whose neutral line was fitted to a lab's prints
-(Kodak 200 and Kodak GC 400, see above), and four named stocks (Kodak Portra 400, Kodak Gold 200,
+(Kodak Gold 200 and Kodak GC 400, both for the Epson V500, see above), and four named stocks (Kodak Portra 400, Kodak Gold 200,
 Fuji Superia 400, Kodak T-Max 400). **The last four are starting points, not
 measurements** (their `measured_on` is empty). **Create Film Profile…** builds a profile from a
 scan of unexposed base and an evenly stepped grey wedge exposed on the same film (base from the

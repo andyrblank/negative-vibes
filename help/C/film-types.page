@@ -18,6 +18,22 @@
     <p>A film profile describes a kind of film: the colour of its base, how its colour layers respond and how dense it can get. Choose the one that matches your film under <gui>Film Profile</gui>. The generic profiles work for any film of their type.</p>
     <p>You can make a profile for a film you use often, see <link xref="profiles"/>.</p>
   </section>
+  <section id="negative-balance"><title>Negative balance</title>
+    <p>A colour negative has an orange base, and its red, green and blue layers do not answer light equally. To make grey look grey, the three have to be balanced. Under <gui>Conversion</gui>, <gui>Negative Balance</gui> says what the balance is taken from.</p>
+    <terms>
+      <item><title><gui>By Film</gui></title><p>From the film profile. Every picture is then printed with the same contrast, as on photo paper, so a roll is consistent and keeps its strong colours. Only a part of a picture's own tint is removed: raise <gui>Cast Removal</gui> if a tint is left. It is as good as the profile, which is best when the film was measured on your scanner.</p></item>
+      <item><title><gui>By Picture</gui></title><p>From each picture, on the assumption that its colours average out to about grey. This needs to know nothing about the film or the scanner. A picture that is mostly one colour, such as a lawn or a sky, loses some of it.</p></item>
+    </terms>
+    <p>New rolls start with <gui>By Film</gui> on the Epson Perfection V500, for which films were measured, and with <gui>By Picture</gui> on other scanners. A roll keeps its setting until you change it, and the scan itself is never changed. Slides and black and white film do not have this setting.</p>
+  </section>
+  <section id="film-list"><title>Which films are listed</title>
+    <p>A scanner sees the dyes of a film through its own light and filters, so a film measured on one scanner is not right for another. <gui>Film Profile</gui> therefore lists the films measured on your scanner, the generic profiles and the ones you made yourself. For the Epson Perfection V500 these are:</p>
+    <list>
+      <item><p>Kodak Gold 200, with <em>Kodak 200-7</em> on the edge of the film</p></item>
+      <item><p>Kodak GC 400, also sold as UltraMax 400</p></item>
+    </list>
+    <p>For a scanner without measured films the list has estimates for some common ones.</p>
+  </section>
   <section id="film-base"><title>Film base</title>
     <p>The film base is the colour of unexposed film. It is found automatically from the edges of the frame. If the edges are not clear, choose the <gui>Base</gui> tool in the bottom bar and click on unexposed film, such as the rebate between the frames.</p>
   </section>

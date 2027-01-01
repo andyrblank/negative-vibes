@@ -135,6 +135,8 @@ impl Window {
         if !self.can_change_roll() || !self.save_before_switch() {
             return false;
         }
+        // Of the roll to come, not of the open one.
+        let scanner = Some(self.imp().scanner_name.borrow().clone()).filter(|s| !s.is_empty()).or_else(|| self.imp().prefs.borrow().scanner.clone()).unwrap_or_default();
         let created = RollStore::create(parent, name).and_then(|mut store| {
             let prefs = self.imp().prefs.borrow();
             let settings = &mut store.roll.settings;
@@ -145,7 +147,7 @@ impl Window {
             settings.long_exposure = if automatic { self.imp().long_exposure.get() } else { prefs.long_exposure };
             // By hand it suits one film, so another roll starts with the automatic one.
             settings.exposure = self.imp().exposure.get().filter(|_| automatic);
-            settings.process.merge(&nv_process::Settings::for_rendering(nv_process::Rendering::Print));
+            settings.process.merge(&nv_process::Settings::for_rendering(nv_process::epson_v500::default_rendering(&scanner)));
             if let Some(profile) = prefs.scanner_profile.as_deref().and_then(|n| nv_calibrate::load_profile(n).ok()) {
                 settings.process.input = Some(profile);
             }
@@ -201,8 +203,9 @@ impl Window {
             roll.settings.process.apply_to(&mut params);
         }
         settings::settle_defect(&mut params);
+        imp.proc_params.replace(Some(params.clone()));
+        self.refresh_film_profiles();
         self.sync_widgets(&params);
-        imp.proc_params.replace(Some(params));
         self.fill_resolutions();
         self.update_dust_availability();
     }

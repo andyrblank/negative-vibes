@@ -2,7 +2,13 @@
 //! Perfection V500 Photo: its preview shows the lamp and the opaque holder beside the film.
 //! Other scanners pass through here unchanged, because they show neither.
 
-use crate::{Proxy, estimate_film_base_proxy, film_base_where};
+use crate::{Proxy, Rendering, estimate_film_base_proxy, film_base_where};
+
+/// The rendering a new roll starts with. By Film needs films measured on the scanner, which so far
+/// there are for the V500.
+pub fn default_rendering(scanner: &str) -> Rendering {
+    if nv_film::epson_v500::is_v500(scanner) { Rendering::Print } else { Rendering::Classic }
+}
 
 /// Green density from which a place beside the film counts as the holder, once bare lamp is in
 /// view. On a preview the film ends at 1.3 and the holder, in scattered light, begins at 1.5.
@@ -178,6 +184,12 @@ mod tests {
             assert!((alone.film_base[c] - whole.film_base[c]).abs() < 0.02, "{:?} against {:?}", alone.film_base, whole.film_base);
         }
         assert!((alone.print.mid - whole.print.mid).abs() < 0.15, "{} against {}", alone.print.mid, whole.print.mid);
+    }
+
+    #[test]
+    fn only_the_v500_starts_by_film() {
+        assert_eq!(default_rendering("Epson Perfection V500 Photo"), Rendering::Print);
+        assert!(["Plustek OpticFilm 8200i", "Epson Perfection V550 Photo", ""].iter().all(|s| default_rendering(s) == Rendering::Classic));
     }
 
     /// A scanner that puts white at the film base has bright film and no lamp to leave out.

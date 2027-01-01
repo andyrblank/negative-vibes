@@ -6,7 +6,7 @@ use crate::i18n::tr;
 use adw::prelude::*;
 use adw::subclass::prelude::ObjectSubclassIsExt;
 use nv_film::builtin_profiles;
-use nv_process::{FrameAnalysis, ProcessParams, Rendering, Settings, analyse_frame, analysis_fields, default_params_for, roll_analysis};
+use nv_process::{FrameAnalysis, ProcessParams, Settings, analyse_frame, analysis_fields, default_params_for, roll_analysis};
 use nv_store::RawReader;
 
 use super::history::{History, Scope};
@@ -18,11 +18,11 @@ pub(super) fn base_params() -> ProcessParams {
     default_params_for(&builtin_profiles()[0])
 }
 
-/// What a picture in no roll starts from: the look a new roll gets. Rolls
+/// What a picture in no roll starts from: the look a new roll gets on this scanner. Rolls
 /// made before there was a choice of rendering keep [`base_params`].
-pub(super) fn fresh_params() -> ProcessParams {
+pub(super) fn fresh_params(scanner: &str) -> ProcessParams {
     let mut p = base_params();
-    Settings::for_rendering(Rendering::Print).apply_to(&mut p);
+    Settings::for_rendering(nv_process::epson_v500::default_rendering(scanner)).apply_to(&mut p);
     p
 }
 
@@ -36,6 +36,15 @@ pub(super) fn settle_defect(p: &mut ProcessParams) {
 }
 
 impl Window {
+    /// The scanner the film on screen was or will be scanned with: the roll's, the one in use, or
+    /// the one last chosen.
+    pub(super) fn film_scanner(&self) -> String {
+        let imp = self.imp();
+        let of_roll = imp.roll.borrow().as_ref().and_then(|r| r.device_id.clone());
+        let in_use = || Some(imp.scanner_name.borrow().clone()).filter(|s| !s.is_empty());
+        of_roll.or_else(in_use).or_else(|| imp.prefs.borrow().scanner.clone()).unwrap_or_default()
+    }
+
     /// Defaults, then the roll's settings, then the frame's own.
     pub(super) fn effective_params(&self, idx: u32) -> ProcessParams {
         let mut p = base_params();
@@ -75,7 +84,7 @@ impl Window {
         let known = idx.filter(|i| imp.roll.borrow().as_ref().is_some_and(|r| r.frame(*i).is_some()));
         let mut params = match known {
             Some(i) => self.effective_params(i),
-            None => imp.proc_params.borrow().clone().unwrap_or_else(fresh_params),
+            None => imp.proc_params.borrow().clone().unwrap_or_else(|| fresh_params(&self.film_scanner())),
         };
         params.conversion.region = known.and_then(|i| self.frame_region(i));
         // What the scan was sampled at is a property of the scan, not of the

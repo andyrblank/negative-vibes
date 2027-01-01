@@ -33,11 +33,11 @@ impl ImageType {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Rendering {
-    /// Density stretched to fill the range, with the colour axis guessed from
+    /// "By Picture": density stretched to fill the range, with the colour axis guessed from
     /// the picture. What every roll made before there was a choice uses.
     #[default]
     Classic,
-    /// Colour negatives only: the film's own neutral line, then the contrast
+    /// "By Film", colour negatives only: the film's own neutral line, then the contrast
     /// of photographic paper.
     Print,
 }

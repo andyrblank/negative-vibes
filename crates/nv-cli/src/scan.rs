@@ -109,6 +109,7 @@ pub fn run(args: ScanArgs) -> anyhow::Result<()> {
             passes.long_exposure.map_or(String::new(), |e| format!(" at each of exposure {} and {e}", passes.exposure))
         );
     }
+    let by_film = nv_film::epson_v500::is_v500(&device_name);
     worker.start_scan_with(device_name, args.dpi, with_ir, args.area, passes);
 
     let buf = collect_scan(&worker.evt_rx, &args.output)?;
@@ -132,7 +133,7 @@ pub fn run(args: ScanArgs) -> anyhow::Result<()> {
             vibrance: None,
             // Auto levels, as the window applies them, and nothing overriding
             // them: this preview is meant to look like the opened frame.
-            classic: false,
+            by_film,
             no_auto_tone: false,
             no_auto_crop: false,
             black_point: None,

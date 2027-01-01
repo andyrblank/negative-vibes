@@ -65,9 +65,10 @@ pub struct RenderArgs {
     #[arg(long)]
     pub no_auto_crop: bool,
 
-    /// Convert a colour negative as rolls made before the photo print were.
+    /// Balance a colour negative by the film profile, as new rolls of a scanner with
+    /// measured films are, instead of by the picture.
     #[arg(long)]
-    pub classic: bool,
+    pub by_film: bool,
 
     /// Skip auto levels and render with the tone controls as given. Auto
     /// levels are what the window applies when a frame is opened, so they are
@@ -239,8 +240,7 @@ pub fn run(args: RenderArgs) -> anyhow::Result<()> {
         Some(estimated_base)
     };
 
-    // A new roll starts with the photo print, which colour negatives use.
-    let print = image_type == ImageType::ColourNegative && !args.classic;
+    let print = image_type == ImageType::ColourNegative && args.by_film;
     let rendering = if print { nv_process::Rendering::Print } else { nv_process::Rendering::Classic };
     let look = nv_process::Settings::for_rendering(rendering);
 

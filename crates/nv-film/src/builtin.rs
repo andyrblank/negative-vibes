@@ -2,17 +2,17 @@ use crate::{epson_v500, profile::{FilmKind, FilmProfile}};
 
 /// Built-in film profiles shipped with the application.
 pub fn builtin_profiles() -> Vec<FilmProfile> {
-    vec![
+    let mut all = vec![
         FilmProfile::generic_colour_negative(),
         FilmProfile::generic_bw(),
         FilmProfile::generic_positive(),
         kodak_portra_400(),
         kodak_gold_200(),
-        epson_v500::kodak_200(),
-        epson_v500::kodak_gc_400(),
         fuji_superia_400(),
         kodak_tmax_400(),
-    ]
+    ];
+    all.extend(epson_v500::profiles());
+    all
 }
 
 fn kodak_portra_400() -> FilmProfile {

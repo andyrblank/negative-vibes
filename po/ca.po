@@ -338,9 +338,6 @@ msgstr "Tria…"
 msgid "City"
 msgstr "Ciutat"
 
-msgid "Classic"
-msgstr "Clàssic"
-
 msgid "Clear"
 msgstr "Esborra"
 
@@ -865,15 +862,6 @@ msgstr "Un valor més alt elimina més dominant i part del color propi de la ima
 
 msgid "Measured on the preview of a colour negative; otherwise normal"
 msgstr "Es mesura a la previsualització d’un negatiu en color; si no, la normal"
-
-msgid "Photo Print"
-msgstr "Còpia fotogràfica"
-
-msgid "Photo Print keeps the film's own colours. Classic is for rolls already edited that way."
-msgstr "Còpia fotogràfica conserva els colors propis de la pel·lícula. Clàssic és per als rodets ja editats així."
-
-msgid "Rendering"
-msgstr "Conversió a positiu"
 
 msgid "Show what is on screen at full quality when zoomed in"
 msgstr "Mostra a màxima qualitat el que hi ha en pantalla en ampliar"
@@ -2557,3 +2545,18 @@ msgstr "Activa HQ a baix i amplia per veure tot l'efecte"
 
 msgid "Zoom in to see the full effect"
 msgstr "Amplia per veure tot l'efecte"
+
+msgid "Negative Balance"
+msgstr "Equilibri del negatiu"
+
+msgid "Where the colours of a negative are balanced from"
+msgstr "D'on surt l'equilibri de color d'un negatiu"
+
+msgid "By Film"
+msgstr "Segons la pel·lícula"
+
+msgid "By Picture"
+msgstr "Segons la foto"
+
+msgid "By Film: uses the film profile, and prints every picture with the same contrast, like photo paper. Keeps strong colours. Best with a film measured on your scanner.\n\nBy Picture: works the balance out from each picture, for any film and scanner. A picture that is mostly one colour comes out paler."
+msgstr "Segons la pel·lícula: fa servir el perfil de la pel·lícula i positiva totes les fotos amb el mateix contrast, com el paper fotogràfic. Conserva els colors vius. Funciona millor amb una pel·lícula mesurada al vostre escàner.\n\nSegons la foto: calcula l'equilibri a partir de cada foto, per a qualsevol pel·lícula i escàner. Una foto amb un color dominant queda més pàl·lida."

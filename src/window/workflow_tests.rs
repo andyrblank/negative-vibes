@@ -67,17 +67,18 @@ fn edit_selection_during_scan_and_switch_rolls() {
     wait_for(|| ticks.get() >= 2);
     imp.scanner_name.replace("Plustek OpticFilm 8200i".into());
     snapshot(&win, "start");
-    // A new roll is printed, and a roll can go back to the rendering older ones have.
+    // No film was measured on this scanner, so a new roll is balanced by picture. The other is a choice.
     {
         use nv_process::Rendering;
         let row = imp.rendering_row.borrow().clone().unwrap();
         let now = || (win.effective_params(1).conversion.rendering, win.effective_params(1).conversion.cast_removal, win.effective_params(1).colour.acr);
         assert!(row.is_visible());
-        assert_eq!((row.selected(), now()), (0, (Rendering::Print, 0.25, 0.0)));
-        row.set_selected(1);
-        assert_eq!(now(), (Rendering::Classic, 1.0, 40.0));
+        assert_eq!((row.selected(), now()), (1, (Rendering::Classic, 1.0, 40.0)));
         row.set_selected(0);
         assert_eq!(now(), (Rendering::Print, 0.25, 0.0));
+        row.set_selected(1);
+        assert_eq!(now(), (Rendering::Classic, 1.0, 40.0));
+        assert!(row.tooltip_text().is_some_and(|t| t.contains('\n')));
     }
     imp.image_type_row.borrow().as_ref().unwrap().set_selected(1);
     assert_eq!(win.effective_params(1).image_type, nv_process::params::ImageType::BwNegative);
@@ -646,6 +647,25 @@ fn check_holder(win: &Window, dir: &std::path::Path) {
         buttons: vec![],
     });
     assert!(win.create_named_roll(dir, "Holder", false));
+    // Films were measured on this scanner: they are offered, and a new roll uses them.
+    let films = || -> Vec<String> {
+        let model = imp.profile_row.borrow().as_ref().unwrap().model().unwrap();
+        (0..gio::prelude::ListModelExt::n_items(&model)).map(|i| gio::prelude::ListModelExt::item(&model, i).unwrap().downcast::<gtk::StringObject>().unwrap().string().to_string()).collect()
+    };
+    assert!(films().ends_with(&["Kodak T-MAX 400".into(), "Kodak Gold 200".into(), "Kodak GC 400 (UltraMax 400)".into()]), "{:?}", films());
+    assert_eq!(imp.rendering_row.borrow().as_ref().unwrap().selected(), 0);
+    assert_eq!(win.effective_params(1).conversion.rendering, nv_process::Rendering::Print);
+    // A roll that uses another film keeps it, and the list shows it.
+    {
+        let was = imp.proc_params.borrow().clone().unwrap();
+        let mut p = was.clone();
+        p.profile = nv_film::find_profile("kodak-portra-400").unwrap();
+        win.sync_widgets(&p);
+        let row = imp.profile_row.borrow().clone().unwrap();
+        assert_eq!(films()[row.selected() as usize], "Kodak Portra 400");
+        win.sync_widgets(&was);
+        assert_eq!(row.selected(), 0);
+    }
     assert!(!imp.detect_btn.borrow().as_ref().unwrap().is_visible());
     let next = imp.next_frame_btn.borrow().clone().unwrap();
     assert!(next.is_visible() && next.action_name().as_deref() == Some("win.next-holder"));
